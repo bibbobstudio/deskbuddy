@@ -1,0 +1,24 @@
+node_modules/
+dist/
+.vite/
+*.log
+*.local
+.env
+.env.*
+!.env.example
+
+# Tauri / Rust build output
+src-tauri/target/
+src-tauri/.tauri/
+
+# IDE and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local npm cache / reports
+.npm/
+coverage/
