@@ -1,4 +1,4 @@
-import type { Buddy } from './types';
+import { normalizeAnimations, type Buddy, type BehaviorMode } from './types';
 
 const KEY = 'pixbob-deskbuddy-buddies';
 
@@ -7,7 +7,7 @@ export function loadBuddies(fallback: Buddy[]): Buddy[] {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed as Buddy[] : fallback;
+    return Array.isArray(parsed) ? parsed.map((item) => ({ ...(item as Buddy), behaviorMode: ((item as Buddy).behaviorMode ?? 'balanced') as BehaviorMode, animations: normalizeAnimations((item as Buddy).animations) })) : fallback;
   } catch { return fallback; }
 }
 

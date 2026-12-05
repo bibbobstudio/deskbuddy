@@ -13,13 +13,14 @@ export function BuddyOverlay({ buddies }: { buddies: Buddy[] }) {
 
 function BuddyActor({ buddy }: BuddyActorProps) {
   const [frame, setFrame] = useState(0);
-  const [action, setAction] = useState('idle');
+  const [category, setCategory] = useState<'standby' | 'move' | 'interact'>('standby');
+  const [action, setAction] = useState('idling');
   const [direction, setDirection] = useState<1 | -1>(1);
   const [position, setPosition] = useState(() => 12 + Math.random() * 55);
   const positionRef = useRef(position);
   const directionRef = useRef<1 | -1>(1);
-  const activeAnimation = buddy.animations[action]?.frames?.length ? buddy.animations[action] : buddy.animations.idle;
-  const animation = activeAnimation?.frames?.length ? activeAnimation : buddy.animations.idle;
+  const activeAnimation = buddy.animations[category]?.[action]?.frames?.length ? buddy.animations[category][action] : buddy.animations.standby.idling;
+  const animation = activeAnimation?.frames?.length ? activeAnimation : buddy.animations.standby.idling;
   const frames = animation?.frames ?? [];
 
   useEffect(() => {
@@ -30,26 +31,27 @@ function BuddyActor({ buddy }: BuddyActorProps) {
   }, [buddy.id, buddy.fps, frames]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setAction((current) => current === 'idle' ? 'walk' : current === 'walk' ? 'run' : current === 'run' ? 'idle' : current === 'sleep' ? 'idle' : 'sleep'), 4000);
+    const interval = buddy.behaviorMode === 'calm' ? 6500 : buddy.behaviorMode === 'hyperactive' ? 2200 : 4000;
+    const timer = window.setInterval(() => { setCategory((current) => current === 'standby' ? 'move' : 'standby'); setAction((current) => current === 'idling' ? 'walk' : current === 'walk' ? 'run' : current === 'run' ? 'sleep' : 'idling'); }, interval);
     return () => window.clearInterval(timer);
   }, [buddy.id]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (action !== 'walk' && action !== 'run') return;
-      const next = positionRef.current + directionRef.current * 0.8;
+      if (category !== 'move' || (action !== 'walk' && action !== 'run')) return;
+      const speed = buddy.behaviorMode === 'hyperactive' ? 1.4 : buddy.behaviorMode === 'calm' ? 0.45 : 0.8;
+      const next = positionRef.current + directionRef.current * speed;
       if (next >= 88 || next <= 4) {
         directionRef.current = directionRef.current === 1 ? -1 : 1;
         setDirection(directionRef.current);
       } else { positionRef.current = next; setPosition(next); }
     }, 80);
     return () => window.clearInterval(timer);
-  }, [action]);
+  }, [action, category]);
 
   if (!frames.length) return null;
-  const celebrate = () => { setAction('happy'); window.setTimeout(() => setAction('jump'), 700); window.setTimeout(() => setAction('idle'), 1300); };
+  const celebrate = () => { setCategory('standby'); setAction('happy'); window.setTimeout(() => { setCategory('interact'); setAction('click'); }, 700); window.setTimeout(() => { setCategory('standby'); setAction('idling'); }, 1300); };
   return <div className="buddy-actor" onClick={celebrate} title={`${buddy.name} — click to interact`} style={{ left: `${position}%`, transform: `translateX(-50%) scaleX(${direction})` }}>
     <img src={frames[frame]} alt="" />
-    <span>{buddy.name}</span>
   </div>;
 }
