@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PhysicalPosition } from "@tauri-apps/api/dpi";
 import { listen } from "@tauri-apps/api/event";
@@ -10,6 +10,7 @@ export default function OverlayApp() {
   const [buddies, setBuddies] = useState<Buddy[]>(() =>
     loadBuddies(starterBuddies),
   );
+  const buddiesSnapshot = useRef("");
   useEffect(() => {
     document.body.classList.add("overlay-window");
     const positionOverlay = async () => {
@@ -29,7 +30,7 @@ export default function OverlayApp() {
     return () => document.body.classList.remove("overlay-window");
   }, []);
   useEffect(() => {
-    const sync = () => setBuddies(loadBuddies(starterBuddies));
+    const sync = () => { const raw = localStorage.getItem("pixbob-deskbuddy-buddies") ?? "[]"; if (raw === buddiesSnapshot.current) return; buddiesSnapshot.current = raw; setBuddies(loadBuddies(starterBuddies)); };
     const move = async (requestedGap?: number) => {
       const window = getCurrentWindow();
       const monitor = await window.currentMonitor();
@@ -58,6 +59,7 @@ export default function OverlayApp() {
     void setup().then((cleanup) => {
       unlisten = cleanup;
     });
+    sync();
     const timer = window.setInterval(sync, 500);
     return () => {
       unlisten?.();

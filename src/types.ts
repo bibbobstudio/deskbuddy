@@ -1,6 +1,6 @@
 export type BehaviorMode = "calm" | "balanced" | "hyperactive";
 export type AnimationCategory = "standby" | "move" | "interact";
-export type AnimationData = { frames: string[] };
+export type AnimationData = { frames: string[]; frameDurations?: number[] };
 export type AnimationCategories = Record<
   AnimationCategory,
   Record<string, AnimationData>

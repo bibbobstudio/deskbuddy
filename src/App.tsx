@@ -9,6 +9,7 @@ import {
   type BehaviorMode,
 } from "./types";
 import { exportBuddy, importBuddy } from "./zipService";
+import { invoke } from "@tauri-apps/api/core";
 
 type Draft = { frames: string[]; names: string[] };
 const blank = (): Draft => ({ frames: [], names: [] });
@@ -179,7 +180,7 @@ function BuddyCard({
   const [open, setOpen] = useState(false);
   const preview = buddy.animations.standby.idling?.frames[0];
   return (
-    <article className="buddy-card" onClick={onEdit}>
+    <article className={`buddy-card ${open ? "actions-open" : ""}`} onClick={onEdit}>
       <div className="avatar">
         {preview ? (
           <img src={preview} alt={`${buddy.name} preview`} />
@@ -225,6 +226,9 @@ function BuddyCard({
           </button>
         </>
       )}
+      <button className={`visibility default-visibility ${buddy.isVisibleOnScreen ? "visible" : ""}`} onClick={(e) => { e.stopPropagation(); onToggle(); }}>
+        {buddy.isVisibleOnScreen ? "Shown" : "Hidden"}
+      </button>
       <button
         className="card-action card-menu-toggle"
         onClick={(e) => {
@@ -248,7 +252,9 @@ function BuddyModal({
   onSave: (b: Buddy) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
-  const [fps, setFps] = useState(initial?.fps ?? 8);
+  const [frameDuration, setFrameDuration] = useState<number | "">(Math.round(1000 / (initial?.fps ?? 8)));
+  const safeDuration = Math.max(16, Number(frameDuration) || 125);
+  const fps = Math.max(1, Math.round(1000 / safeDuration));
   const [mode, setMode] = useState<BehaviorMode>(
     initial?.behaviorMode ?? "balanced",
   );
@@ -289,6 +295,7 @@ function BuddyModal({
       if (group in animations && action)
         animations[group as AnimationCategory][action] = {
           frames: value.frames,
+          frameDurations: value.frames.map(() => safeDuration),
         };
     });
     onSave({
@@ -319,14 +326,24 @@ function BuddyModal({
             />
           </label>
           <label>
-            FPS
+            Frame duration (ms)
             <input
               type="number"
-              min="1"
-              max="60"
-              value={fps}
-              onChange={(e) => setFps(Number(e.target.value))}
+              min="16"
+              max="2000"
+              value={frameDuration}
+              onChange={(e) => setFrameDuration(e.target.value === "" ? "" : Math.min(2000, Math.max(0, Number(e.target.value))))}
             />
+            <select aria-label="Recommended frame duration" value={frameDuration === "" ? "" : frameDuration} onChange={(e) => setFrameDuration(e.target.value === "" ? "" : Number(e.target.value))}>
+              <option value="">Recommended durations</option>
+              <option value="33">33 ms · 30 FPS</option>
+              <option value="50">50 ms · 20 FPS</option>
+              <option value="100">100 ms · 10 FPS</option>
+              <option value="125">125 ms · 8 FPS</option>
+              <option value="167">167 ms · 6 FPS</option>
+              <option value="250">250 ms · 4 FPS</option>
+              <option value="500">500 ms · 2 FPS</option>
+            </select>
           </label>
           <label>
             Behavior
@@ -393,15 +410,18 @@ function AnimationSlot({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState(0);
+  const frameRef = useRef(0);
   const label = action.split(".").pop() ?? action;
   useEffect(() => {
     if (!animation.frames.length) return;
-    const timer = setInterval(
-      () => setFrame((n) => (n + 1) % animation.frames.length),
-      1000 / fps,
-    );
-    return () => clearInterval(timer);
-  }, [animation.frames, fps]);
+    frameRef.current = 0;
+    setFrame(0);
+    animation.frames.forEach((source) => { const image = new Image(); image.src = source; });
+    let previous = performance.now(); let elapsed = 0; let raf = 0;
+    const tick = (time: number) => { const delta = Math.min(100, time - previous); previous = time; elapsed += delta; const duration = animation.frameDurations?.[frameRef.current] ?? 1000 / Math.max(1, fps); if (elapsed >= duration) { elapsed -= duration; frameRef.current = (frameRef.current + 1) % animation.frames.length; setFrame(frameRef.current); } raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [animation.frames, animation.frameDurations, fps]);
   return (
     <div
       className="animation-slot"
@@ -448,9 +468,14 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const [gap, setGap] = useState(
     Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
   );
-  const save = (e: FormEvent) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     localStorage.setItem("pixbob-overlay-gap", String(gap));
+    try {
+      await invoke("set_overlay_gap", { gap });
+    } catch {
+      // Browser preview does not expose the native Tauri command.
+    }
     onClose();
   };
   return (

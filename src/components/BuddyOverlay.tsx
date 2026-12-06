@@ -19,6 +19,7 @@ export function BuddyOverlay({ buddies }: { buddies: Buddy[] }) {
 
 function BuddyActor({ buddy }: BuddyActorProps) {
   const [frame, setFrame] = useState(0);
+  const frameRef = useRef(0);
   const [category, setCategory] = useState<"standby" | "move" | "interact">(
     "standby",
   );
@@ -37,13 +38,14 @@ function BuddyActor({ buddy }: BuddyActorProps) {
 
   useEffect(() => {
     setFrame(0);
+    frameRef.current = 0;
     if (!frames.length) return;
-    const timer = window.setInterval(
-      () => setFrame((current) => (current + 1) % frames.length),
-      1000 / Math.max(1, buddy.fps),
-    );
-    return () => window.clearInterval(timer);
-  }, [buddy.id, buddy.fps, frames]);
+    frames.forEach((source) => { const image = new Image(); image.src = source; });
+    let previous = performance.now(); let elapsed = 0; let raf = 0;
+    const tick = (time: number) => { const delta = Math.min(100, time - previous); previous = time; elapsed += delta; const duration = animation.frameDurations?.[frameRef.current] ?? 1000 / Math.max(1, buddy.fps); if (elapsed >= duration) { elapsed -= duration; frameRef.current = (frameRef.current + 1) % frames.length; setFrame(frameRef.current); } raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [buddy.id, buddy.fps, frames, animation.frameDurations]);
 
   useEffect(() => {
     const interval =
@@ -51,7 +53,7 @@ function BuddyActor({ buddy }: BuddyActorProps) {
         ? 6500
         : buddy.behaviorMode === "hyperactive"
           ? 2200
-          : 4000;
+      : 4500;
     const timer = window.setInterval(() => {
       setCategory((current) => (current === "standby" ? "move" : "standby"));
       setAction((current) =>
