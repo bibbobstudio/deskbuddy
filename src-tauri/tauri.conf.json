@@ -3,7 +3,10 @@
   "productName": "PixBob DeskBuddy",
   "version": "0.1.0",
   "identifier": "com.pixbob.deskbuddy",
-  "build": { "frontendDist": "../dist", "devUrl": "http://localhost:1420" },
-  "app": { "windows": [{ "title": "PixBob DeskBuddy", "width": 720, "height": 620, "resizable": true, "center": true }] },
-  "bundle": { "active": true, "targets": "all" }
+  "build": { "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build", "frontendDist": "../dist", "devUrl": "http://localhost:1420" },
+  "app": { "windows": [
+    { "label": "main", "title": "PixBob DeskBuddy", "url": "index.html", "width": 720, "height": 620, "resizable": true, "center": true },
+    { "label": "overlay", "title": "PixBob Buddy Overlay", "url": "index.html?overlay", "width": 1280, "height": 120, "decorations": false, "shadow": false, "transparent": true, "alwaysOnTop": true, "skipTaskbar": true, "resizable": false, "focus": false, "visible": true }
+  ] },
+  "bundle": { "active": false, "targets": "all", "icon": ["icons/icon.svg"] }
 }
