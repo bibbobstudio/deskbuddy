@@ -7,7 +7,7 @@ export function loadBuddies(fallback: Buddy[]): Buddy[] {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map((item) => ({ ...(item as Buddy), behaviorMode: ((item as Buddy).behaviorMode ?? 'balanced') as BehaviorMode, animations: normalizeAnimations((item as Buddy).animations) })) : fallback;
+    return Array.isArray(parsed) ? parsed.filter((item) => !['pixel-cat', 'mochi-bot'].includes((item as Buddy).id)).map((item) => ({ ...(item as Buddy), behaviorMode: ((item as Buddy).behaviorMode ?? 'balanced') as BehaviorMode, animations: normalizeAnimations((item as Buddy).animations) })) : fallback;
   } catch { return fallback; }
 }
 
