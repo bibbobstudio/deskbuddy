@@ -16,6 +16,17 @@ body, button, input, select, h1, h2, h3, strong, .primary, .category-title { fon
 .field-label small::after { content: 'idling is required'; font-size: 10px; }
 .modal { display: flex; flex-direction: column; }
 .modal-actions { position: sticky; bottom: -24px; z-index: 2; margin: 22px -24px -24px; padding: 14px 24px 24px; background: #211e39; border-top: 2px solid #514875; box-shadow: 0 -5px 0 #0d0b18; }
+.animation-tabs { display: flex; gap: 8px; margin: 12px 0; border-bottom: 2px solid #514875; }
+.animation-tabs button { min-width: 96px; padding: 9px 12px; border: 2px solid #514875; border-bottom: 0; background: #151225; color: #aaa4c2; box-shadow: none; text-transform: capitalize; }
+.animation-tabs button.active { color: #17152a; background: #f0c96a; border-color: #f0c96a; }
+.modal { overflow: hidden; }
+.animation-tabs { width: 100%; }
+.animation-tabs button { flex: 1 1 0; min-width: 0; }
+.modal > .animation-slots { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 10px 12px 0; scrollbar-width: auto; scrollbar-color: #8d7ac8 #151225; }
+.modal > .animation-slots::-webkit-scrollbar { width: 14px; }
+.modal > .animation-slots::-webkit-scrollbar-track { background: #151225; border-left: 2px solid #332b50; }
+.modal > .animation-slots::-webkit-scrollbar-thumb { background: #8d7ac8; border: 3px solid #151225; border-radius: 0; box-shadow: inset 0 0 0 1px #c2b5ff; }
+.modal > .animation-slots::-webkit-scrollbar-thumb:hover { background: #f0c96a; }
 .actions > button:nth-of-type(2)::before, .icon-button::before, .card-action::before, .export-button::before { letter-spacing: 0; }
 .eyebrow, .status-dot, footer span:last-child { display: none !important; }
 

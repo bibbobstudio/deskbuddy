@@ -10,15 +10,16 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/api": "latest",
     "@vitejs/plugin-react": "latest",
-    "vite": "latest",
-    "typescript": "latest",
+    "jszip": "latest",
     "react": "latest",
     "react-dom": "latest",
-    "@tauri-apps/api": "latest"
-    ,"jszip": "latest"
+    "typescript": "latest",
+    "vite": "latest"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "latest"
+    "@tauri-apps/cli": "latest",
+    "prettier": "^3.10.2"
   }
 }
