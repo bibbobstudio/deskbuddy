@@ -28,6 +28,7 @@ function BuddyActor({ buddy }: BuddyActorProps) {
   const [position, setPosition] = useState(() => 12 + Math.random() * 55);
   const positionRef = useRef(position);
   const directionRef = useRef<1 | -1>(1);
+  const behaviorStep = useRef(0);
   const activeAnimation = buddy.animations[category]?.[action]?.frames?.length
     ? buddy.animations[category][action]
     : buddy.animations.standby.idling;
@@ -35,6 +36,7 @@ function BuddyActor({ buddy }: BuddyActorProps) {
     ? activeAnimation
     : buddy.animations.standby.idling;
   const frames = animation?.frames ?? [];
+  const isMovingAnimation = category === "move" && Boolean(buddy.animations.move[action]?.frames.length);
 
   useEffect(() => {
     setFrame(0);
@@ -48,38 +50,24 @@ function BuddyActor({ buddy }: BuddyActorProps) {
   }, [buddy.id, buddy.fps, frames, animation.frameDurations]);
 
   useEffect(() => {
-    const interval =
-      buddy.behaviorMode === "calm"
-        ? 6500
-        : buddy.behaviorMode === "hyperactive"
-          ? 2200
-      : 4500;
+    const available = (group: "standby" | "move") => Object.entries(buddy.animations[group]).filter(([, data]) => data.frames.length).map(([name]) => name);
+    const pattern: ("standby" | "move")[] = buddy.behaviorMode === "calm" ? ["standby", "standby", "move"] : buddy.behaviorMode === "hyperactive" ? ["move", "move", "standby"] : ["standby", "move"];
     const timer = window.setInterval(() => {
-      setCategory((current) => (current === "standby" ? "move" : "standby"));
-      setAction((current) =>
-        current === "idling"
-          ? "walk"
-          : current === "walk"
-            ? "run"
-            : current === "run"
-              ? "sleep"
-              : "idling",
-      );
-    }, interval);
+      const preferred = pattern[behaviorStep.current % pattern.length]; behaviorStep.current += 1;
+      let selectedCategory: "standby" | "move" = preferred;
+      let choices = available(selectedCategory);
+      if (!choices.length) { selectedCategory = preferred === "move" ? "standby" : "move"; choices = available(selectedCategory); }
+      const selectedAction = choices.length ? choices[Math.floor(Math.random() * choices.length)] : "idling";
+      setCategory(selectedCategory); setAction(selectedAction);
+    }, 4500);
     return () => window.clearInterval(timer);
-  }, [buddy.id]);
+  }, [buddy.id, buddy.behaviorMode]);
 
   useEffect(() => {
+    const movementDuration = animation.frameDurations?.[frameRef.current] ?? 1000 / Math.max(1, buddy.fps);
     const timer = window.setInterval(() => {
-      if (category !== "move" || (action !== "walk" && action !== "run"))
-        return;
-      const speed =
-        buddy.behaviorMode === "hyperactive"
-          ? 1.4
-          : buddy.behaviorMode === "calm"
-            ? 0.45
-            : 0.8;
-      const next = positionRef.current + directionRef.current * speed;
+      if (!isMovingAnimation) return;
+      const next = positionRef.current + directionRef.current * 0.8;
       if (next >= 88 || next <= 4) {
         directionRef.current = directionRef.current === 1 ? -1 : 1;
         setDirection(directionRef.current);
@@ -87,9 +75,9 @@ function BuddyActor({ buddy }: BuddyActorProps) {
         positionRef.current = next;
         setPosition(next);
       }
-    }, 80);
+    }, movementDuration);
     return () => window.clearInterval(timer);
-  }, [action, category]);
+  }, [action, category, isMovingAnimation]);
 
   if (!frames.length) return null;
   const celebrate = () => {

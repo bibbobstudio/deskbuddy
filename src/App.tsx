@@ -284,6 +284,7 @@ function BuddyModal({
       [key]: { frames, names: files.map((f) => f.name) },
     }));
   };
+  const clearAnimation = (key: string) => setDraft((current) => ({ ...current, [key]: blank() }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return setError("Nama Buddy wajib diisi.");
@@ -380,6 +381,7 @@ function BuddyModal({
               animation={draft[`${category}.${action}`] ?? blank()}
               fps={fps}
               onFiles={addFiles}
+              onClear={() => clearAnimation(`${category}.${action}`)}
             />
           ))}
         </div>
@@ -402,11 +404,13 @@ function AnimationSlot({
   animation,
   fps,
   onFiles,
+  onClear,
 }: {
   action: string;
   animation: Draft;
   fps: number;
   onFiles: (key: string, files: FileList | File[]) => void;
+  onClear: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState(0);
@@ -451,6 +455,11 @@ function AnimationSlot({
         <button type="button" onClick={() => input.current?.click()}>
           Choose PNGs
         </button>
+        {animation.frames.length > 0 && (
+          <button type="button" className="clear-animation" onClick={onClear}>
+            Clear
+          </button>
+        )}
         <input
           ref={input}
           hidden

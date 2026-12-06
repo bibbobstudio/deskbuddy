@@ -19,6 +19,8 @@ body, button, input, select, h1, h2, h3, strong, .primary, .category-title { fon
 .animation-tabs { display: flex; gap: 8px; margin: 12px 0; border-bottom: 2px solid #514875; }
 .animation-tabs button { min-width: 96px; padding: 9px 12px; border: 2px solid #514875; border-bottom: 0; background: #151225; color: #aaa4c2; box-shadow: none; text-transform: capitalize; }
 .animation-tabs button.active { color: #17152a; background: #f0c96a; border-color: #f0c96a; }
+.animation-slot { border-radius: 0 !important; cursor: pointer; transition: transform .12s ease, border-color .12s ease, box-shadow .12s ease; }
+.animation-slot:hover { transform: none; border-color: #f0c96a; box-shadow: none; }
 .modal { overflow: hidden; }
 .animation-tabs { width: 100%; }
 .animation-tabs button { flex: 1 1 0; min-width: 0; }
@@ -94,6 +96,7 @@ footer span:first-child, footer span:last-child { display: none !important; }
 .card-menu-toggle { opacity: .42; }
 .card-menu-toggle:hover { opacity: 1; }
 .actions-open .visibility { display: none; }
+.clear-animation { margin-left: 6px; color: #ffb0ae; border-color: #a95b6c; }
 .buddy-card { cursor: pointer; transition: transform .12s ease, border-color .12s ease, box-shadow .12s ease; }
 .buddy-card:hover { transform: translate(-2px, -2px); border-color: #8d7ac8; box-shadow: 7px 7px 0 #0d0b18, 0 0 0 2px #514875; }
 .buddy-card:active { transform: translate(0, 0); box-shadow: 3px 3px 0 #0d0b18; }
