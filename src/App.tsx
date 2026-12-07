@@ -11,7 +11,7 @@ import {
 import { exportBuddy, importBuddy } from "./zipService";
 import { invoke } from "@tauri-apps/api/core";
 
-type Draft = { frames: string[]; names: string[] };
+type Draft = { frames: string[]; names: string[]; frameDurations?: number[] };
 const blank = (): Draft => ({ frames: [], names: [] });
 const countFrames = (b: Buddy) =>
   Object.values(b.animations)
@@ -42,6 +42,16 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => saveBuddies(buddies), [buddies]);
+  useEffect(() => {
+    const storedGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 48);
+    void invoke("set_overlay_gap", {
+      gap: Number.isFinite(storedGap)
+        ? Math.max(0, Math.min(300, storedGap))
+        : 48,
+    }).catch(() => {
+      // Browser preview does not expose the native Tauri command.
+    });
+  }, []);
   const empty: Buddy = {
     id: "",
     name: "",
@@ -180,7 +190,10 @@ function BuddyCard({
   const [open, setOpen] = useState(false);
   const preview = buddy.animations.standby.idling?.frames[0];
   return (
-    <article className={`buddy-card ${open ? "actions-open" : ""}`} onClick={onEdit}>
+    <article
+      className={`buddy-card ${open ? "actions-open" : ""}`}
+      onClick={onEdit}
+    >
       <div className="avatar">
         {preview ? (
           <img src={preview} alt={`${buddy.name} preview`} />
@@ -226,7 +239,13 @@ function BuddyCard({
           </button>
         </>
       )}
-      <button className={`visibility default-visibility ${buddy.isVisibleOnScreen ? "visible" : ""}`} onClick={(e) => { e.stopPropagation(); onToggle(); }}>
+      <button
+        className={`visibility default-visibility ${buddy.isVisibleOnScreen ? "visible" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle();
+        }}
+      >
         {buddy.isVisibleOnScreen ? "Shown" : "Hidden"}
       </button>
       <button
@@ -252,13 +271,16 @@ function BuddyModal({
   onSave: (b: Buddy) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
-  const [frameDuration, setFrameDuration] = useState<number | "">(Math.round(1000 / (initial?.fps ?? 8)));
+  const [frameDuration, setFrameDuration] = useState<number | "">(
+    Math.round(1000 / (initial?.fps ?? 8)),
+  );
   const safeDuration = Math.max(16, Number(frameDuration) || 125);
   const fps = Math.max(1, Math.round(1000 / safeDuration));
   const [mode, setMode] = useState<BehaviorMode>(
     initial?.behaviorMode ?? "balanced",
   );
   const [category, setCategory] = useState<AnimationCategory>("standby");
+  const [editingAction, setEditingAction] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Record<string, Draft>>(() =>
     draftFrom(initial),
@@ -284,7 +306,8 @@ function BuddyModal({
       [key]: { frames, names: files.map((f) => f.name) },
     }));
   };
-  const clearAnimation = (key: string) => setDraft((current) => ({ ...current, [key]: blank() }));
+  const clearAnimation = (key: string) =>
+    setDraft((current) => ({ ...current, [key]: blank() }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return setError("Nama Buddy wajib diisi.");
@@ -333,9 +356,23 @@ function BuddyModal({
               min="16"
               max="2000"
               value={frameDuration}
-              onChange={(e) => setFrameDuration(e.target.value === "" ? "" : Math.min(2000, Math.max(0, Number(e.target.value))))}
+              onChange={(e) =>
+                setFrameDuration(
+                  e.target.value === ""
+                    ? ""
+                    : Math.min(2000, Math.max(0, Number(e.target.value))),
+                )
+              }
             />
-            <select aria-label="Recommended frame duration" value={frameDuration === "" ? "" : frameDuration} onChange={(e) => setFrameDuration(e.target.value === "" ? "" : Number(e.target.value))}>
+            <select
+              aria-label="Recommended frame duration"
+              value={frameDuration === "" ? "" : frameDuration}
+              onChange={(e) =>
+                setFrameDuration(
+                  e.target.value === "" ? "" : Number(e.target.value),
+                )
+              }
+            >
               <option value="">Recommended durations</option>
               <option value="33">33 ms · 30 FPS</option>
               <option value="50">50 ms · 20 FPS</option>
@@ -372,6 +409,14 @@ function BuddyModal({
               {key}
             </button>
           ))}
+          <button
+            type="button"
+            className="add-frame-tile"
+            onClick={() => input.current?.click()}
+          >
+            <span>＋</span>
+            <strong>Add Frame</strong>
+          </button>
         </div>
         <div className="animation-slots">
           {animationActions[category].map((action) => (
@@ -381,6 +426,7 @@ function BuddyModal({
               animation={draft[`${category}.${action}`] ?? blank()}
               fps={fps}
               onFiles={addFiles}
+              onEdit={() => setEditingAction(`${category}.${action}`)}
               onClear={() => clearAnimation(`${category}.${action}`)}
             />
           ))}
@@ -395,6 +441,17 @@ function BuddyModal({
           </button>
         </div>
       </form>
+      {editingAction && (
+        <FrameEditorModal
+          action={editingAction}
+          draft={draft[editingAction] ?? blank()}
+          onClose={() => setEditingAction(null)}
+          onSave={(value) => {
+            setDraft((current) => ({ ...current, [editingAction]: value }));
+            setEditingAction(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -405,12 +462,14 @@ function AnimationSlot({
   fps,
   onFiles,
   onClear,
+  onEdit,
 }: {
   action: string;
   animation: Draft;
   fps: number;
   onFiles: (key: string, files: FileList | File[]) => void;
   onClear: () => void;
+  onEdit: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState(0);
@@ -420,15 +479,37 @@ function AnimationSlot({
     if (!animation.frames.length) return;
     frameRef.current = 0;
     setFrame(0);
-    animation.frames.forEach((source) => { const image = new Image(); image.src = source; });
-    let previous = performance.now(); let elapsed = 0; let raf = 0;
-    const tick = (time: number) => { const delta = Math.min(100, time - previous); previous = time; elapsed += delta; const duration = animation.frameDurations?.[frameRef.current] ?? 1000 / Math.max(1, fps); if (elapsed >= duration) { elapsed -= duration; frameRef.current = (frameRef.current + 1) % animation.frames.length; setFrame(frameRef.current); } raf = requestAnimationFrame(tick); };
+    animation.frames.forEach((source) => {
+      const image = new Image();
+      image.src = source;
+    });
+    let previous = performance.now();
+    let elapsed = 0;
+    let raf = 0;
+    const tick = (time: number) => {
+      const delta = Math.min(100, time - previous);
+      previous = time;
+      elapsed += delta;
+      const duration =
+        animation.frameDurations?.[frameRef.current] ?? 1000 / Math.max(1, fps);
+      if (elapsed >= duration) {
+        elapsed -= duration;
+        frameRef.current = (frameRef.current + 1) % animation.frames.length;
+        setFrame(frameRef.current);
+      }
+      raf = requestAnimationFrame(tick);
+    };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [animation.frames, animation.frameDurations, fps]);
   return (
     <div
       className="animation-slot"
+      onClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest("button, input")) return;
+        onEdit();
+      }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -452,11 +533,25 @@ function AnimationSlot({
             ? animation.names.join(" · ")
             : "Drop PNG frames here"}
         </p>
-        <button type="button" onClick={() => input.current?.click()}>
+        <button
+          type="button"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            input.current?.click();
+          }}
+        >
           Choose PNGs
         </button>
         {animation.frames.length > 0 && (
-          <button type="button" className="clear-animation" onClick={onClear}>
+          <button
+            type="button"
+            className="clear-animation"
+            onClick={(event) => {
+              event.stopPropagation();
+              onClear();
+            }}
+          >
             Clear
           </button>
         )}
@@ -466,9 +561,200 @@ function AnimationSlot({
           type="file"
           accept="image/png,.png"
           multiple
-          onChange={(e) => e.target.files && onFiles(action, e.target.files)}
+          onPointerDown={(event) => event.stopPropagation()}
+          onChange={(event) => {
+            event.stopPropagation();
+            if (event.target.files) onFiles(action, event.target.files);
+          }}
         />
       </div>
+    </div>
+  );
+}
+
+function FrameEditorModal({
+  action,
+  draft,
+  onClose,
+  onSave,
+}: {
+  action: string;
+  draft: Draft;
+  onClose: () => void;
+  onSave: (draft: Draft) => void;
+}) {
+  const [frames, setFrames] = useState(draft.frames);
+  const [names, setNames] = useState(draft.names);
+  const [durations, setDurations] = useState(
+    draft.frameDurations ?? draft.frames.map(() => 125),
+  );
+  const [previewFrame, setPreviewFrame] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const label = action.split(".").pop() ?? action;
+  const add = async (files: FileList) => {
+    const selected = [...files].filter(
+      (file) => file.type === "image/png" || file.name.endsWith(".png"),
+    );
+    const images = await Promise.all(
+      selected.map(
+        (file) =>
+          new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+          }),
+      ),
+    );
+    setFrames((current) => [...current, ...images]);
+    setNames((current) => [...current, ...selected.map((file) => file.name)]);
+    setDurations((current) => [...current, ...images.map(() => 125)]);
+  };
+  const move = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= frames.length) return;
+    const swap = <T,>(items: T[]) => {
+      const next = [...items];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    };
+    setFrames(swap(frames));
+    setNames(swap(names));
+    setDurations(swap(durations));
+  };
+  useEffect(() => {
+    if (!frames.length) return;
+    const timer = window.setTimeout(
+      () => setPreviewFrame((current) => (current + 1) % frames.length),
+      durations[previewFrame] ?? 125,
+    );
+    return () => window.clearTimeout(timer);
+  }, [frames, durations, previewFrame]);
+  return (
+    <div className="modal-backdrop frame-editor-backdrop">
+      <form
+        className="modal frame-editor-modal"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave({ frames, names, frameDurations: durations });
+        }}
+      >
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">ANIMATION EDITOR</p>
+            <h2>{label}</h2>
+          </div>
+          <button type="button" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="animation-preview-fixed">
+          <div className="animation-preview-tile">
+            {frames[previewFrame] ? (
+              <img src={frames[previewFrame]} alt="Animation preview" />
+            ) : (
+              <span>Preview</span>
+            )}
+            <small>Preview</small>
+          </div>
+        </div>
+        <div className="frame-editor-list">
+          {frames.map((frame, index) => (
+            <div className="frame-editor-item" key={`${names[index]}-${index}`}>
+              <img src={frame} alt={`${label} frame ${index + 1}`} />
+              <button
+                type="button"
+                className="frame-delete"
+                onClick={() => {
+                  setFrames((current) => current.filter((_, i) => i !== index));
+                  setNames((current) => current.filter((_, i) => i !== index));
+                  setDurations((current) =>
+                    current.filter((_, i) => i !== index),
+                  );
+                }}
+              >
+                ×
+              </button>
+              <select
+                value={durations[index] ?? 125}
+                onChange={(event) =>
+                  setDurations((current) =>
+                    current.map((duration, i) =>
+                      i === index ? Number(event.target.value) : duration,
+                    ),
+                  )
+                }
+              >
+                <option value="33">33ms</option>
+                <option value="50">50ms</option>
+                <option value="100">100ms</option>
+                <option value="125">125ms</option>
+                <option value="167">167ms</option>
+                <option value="250">250ms</option>
+                <option value="500">500ms</option>
+              </select>
+              <button
+                type="button"
+                className="frame-move-left"
+                disabled={index === 0}
+                onClick={() => move(index, -1)}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="frame-move-right"
+                disabled={index === frames.length - 1}
+                onClick={() => move(index, 1)}
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                className="clear-animation"
+                onClick={() => {
+                  setFrames((current) => current.filter((_, i) => i !== index));
+                  setNames((current) => current.filter((_, i) => i !== index));
+                  setDurations((current) =>
+                    current.filter((_, i) => i !== index),
+                  );
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="add-frame-tile"
+            onClick={() => input.current?.click()}
+          >
+            <span>＋</span>
+            <strong>Add Frame</strong>
+          </button>
+        </div>
+        <button
+          className="legacy-add-frames"
+          type="button"
+          onClick={() => input.current?.click()}
+        >
+          ＋ Add PNG frames
+        </button>
+        <input
+          ref={input}
+          hidden
+          type="file"
+          accept="image/png,.png"
+          multiple
+          onChange={(event) => event.target.files && add(event.target.files)}
+        />
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary">Save Animation</button>
+        </div>
+      </form>
     </div>
   );
 }
