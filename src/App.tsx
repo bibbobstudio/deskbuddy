@@ -10,6 +10,7 @@ import {
 } from "./types";
 import { exportBuddy, importBuddy } from "./zipService";
 import { invoke } from "@tauri-apps/api/core";
+import deskbuddyWordmark from "./assets/deskbuddy-wordmark.png";
 
 type Draft = { frames: string[]; names: string[]; frameDurations?: number[] };
 const blank = (): Draft => ({ frames: [], names: [] });
@@ -98,11 +99,11 @@ export default function App() {
     >
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark">✦</span>
-          <div>
-            <h1>PixBob</h1>
-            <p>DeskBuddy</p>
-          </div>
+          <img
+            className="brand-wordmark"
+            src={deskbuddyWordmark}
+            alt="Desk Buddy"
+          />
         </div>
         <div className="actions">
           <button className="primary" onClick={() => setEditing(empty)}>
@@ -763,9 +764,18 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const [gap, setGap] = useState(
     Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
   );
+  const [shadowEnabled, setShadowEnabled] = useState(
+    () => localStorage.getItem("pixbob-overlay-shadow") !== "false",
+  );
+  const [shadowOpacity, setShadowOpacity] = useState(() => {
+    const stored = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
+    return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 60;
+  });
   const save = async (e: FormEvent) => {
     e.preventDefault();
     localStorage.setItem("pixbob-overlay-gap", String(gap));
+    localStorage.setItem("pixbob-overlay-shadow", String(shadowEnabled));
+    localStorage.setItem("pixbob-overlay-shadow-opacity", String(shadowOpacity));
     try {
       await invoke("set_overlay_gap", { gap });
     } catch {
@@ -775,15 +785,15 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   };
   return (
     <div className="modal-backdrop">
-      <form className="modal" onSubmit={save}>
+      <form className="modal settings-modal" onSubmit={save}>
         <div className="modal-header">
           <h2>Overlay Settings</h2>
           <button type="button" onClick={onClose}>
             ×
           </button>
         </div>
-        <label>
-          Taskbar gap (px)
+        <label className="settings-row">
+          <span>Taskbar gap (px)</span>
           <input
             type="number"
             min="0"
@@ -792,6 +802,32 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             onChange={(e) => setGap(Number(e.target.value))}
           />
         </label>
+        <label className="settings-row buddy-shadow-row">
+          <span>Buddy Shadow</span>
+          <span className="switch-control">
+            <input
+              type="checkbox"
+              checked={shadowEnabled}
+              onChange={(e) => setShadowEnabled(e.target.checked)}
+            />
+            <span className="switch-track" aria-hidden="true" />
+            <span className="switch-state">{shadowEnabled ? "On" : "Off"}</span>
+          </span>
+        </label>
+        {shadowEnabled && (
+          <label className="shadow-opacity-setting">
+            <span>Shadow opacity</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={shadowOpacity}
+              onChange={(e) => setShadowOpacity(Number(e.target.value))}
+            />
+            <strong>{shadowOpacity}%</strong>
+          </label>
+        )}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
             Cancel

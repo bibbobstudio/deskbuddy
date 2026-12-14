@@ -8,5 +8,5 @@
     { "label": "main", "title": "PixBob DeskBuddy", "url": "index.html", "width": 720, "height": 620, "resizable": true, "center": true },
     { "label": "overlay", "title": "PixBob Buddy Overlay", "url": "index.html?overlay", "width": 1280, "height": 120, "decorations": false, "shadow": false, "transparent": true, "alwaysOnTop": true, "skipTaskbar": true, "resizable": false, "focus": false, "visible": true }
   ] },
-  "bundle": { "active": false, "targets": "all", "icon": ["icons/icon.svg"] }
+  "bundle": { "active": false, "targets": "all", "icon": ["icons/icon.png", "icons/icon.ico"] }
 }

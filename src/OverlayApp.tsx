@@ -10,6 +10,13 @@ export default function OverlayApp() {
   const [buddies, setBuddies] = useState<Buddy[]>(() =>
     loadBuddies(starterBuddies),
   );
+  const [shadowEnabled, setShadowEnabled] = useState(
+    () => localStorage.getItem("pixbob-overlay-shadow") !== "false",
+  );
+  const [shadowOpacity, setShadowOpacity] = useState(() => {
+    const stored = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
+    return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 60;
+  });
   const buddiesSnapshot = useRef("");
   useEffect(() => {
     document.body.classList.add("overlay-window");
@@ -30,7 +37,24 @@ export default function OverlayApp() {
     return () => document.body.classList.remove("overlay-window");
   }, []);
   useEffect(() => {
-    const sync = () => { const raw = localStorage.getItem("pixbob-deskbuddy-buddies") ?? "[]"; if (raw === buddiesSnapshot.current) return; buddiesSnapshot.current = raw; setBuddies(loadBuddies(starterBuddies)); };
+    const sync = () => {
+      const raw = localStorage.getItem("pixbob-deskbuddy-buddies") ?? "[]";
+      if (raw !== buddiesSnapshot.current) {
+        buddiesSnapshot.current = raw;
+        setBuddies(loadBuddies(starterBuddies));
+      }
+      setShadowEnabled(
+        localStorage.getItem("pixbob-overlay-shadow") !== "false",
+      );
+      const storedOpacity = Number(
+        localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60,
+      );
+      setShadowOpacity(
+        Number.isFinite(storedOpacity)
+          ? Math.max(0, Math.min(100, storedOpacity))
+          : 60,
+      );
+    };
     const move = async (requestedGap?: number) => {
       const window = getCurrentWindow();
       const monitor = await window.currentMonitor();
@@ -68,7 +92,11 @@ export default function OverlayApp() {
   }, []);
   return (
     <div className="overlay-root">
-      <BuddyOverlay buddies={buddies} />
+      <BuddyOverlay
+        buddies={buddies}
+        shadowEnabled={shadowEnabled}
+        shadowOpacity={shadowOpacity}
+      />
     </div>
   );
 }

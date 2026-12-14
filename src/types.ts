@@ -16,7 +16,7 @@ export interface Buddy {
 export const animationActions: Record<AnimationCategory, string[]> = {
   standby: ["idling", "waiting", "rest", "sleep", "happy", "waving"],
   move: ["walk", "run", "jump", "climb"],
-  interact: ["pinch", "click", "double_click", "throw", "fall", "eat", "dizzy"],
+  interact: ["drag", "click", "double_click", "throw", "fall", "eat", "dizzy"],
 };
 export const emptyAnimations = (): AnimationCategories => ({
   standby: Object.fromEntries(

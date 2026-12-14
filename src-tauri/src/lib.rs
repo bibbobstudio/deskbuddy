@@ -18,10 +18,69 @@ fn set_overlay_gap(app: AppHandle, gap: i32) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn set_overlay_dragging(app: AppHandle, dragging: bool, gap: i32) -> Result<(), String> {
+    let window = app
+        .get_webview_window("overlay")
+        .ok_or("Overlay window tidak ditemukan")?;
+    let monitor = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+        .ok_or("Monitor tidak ditemukan")?;
+    let position = monitor.position();
+    let size = monitor.size();
+    if dragging {
+        window
+            .set_size(PhysicalSize::new(size.width, size.height))
+            .map_err(|error| error.to_string())?;
+        window
+            .set_position(PhysicalPosition::new(position.x, position.y))
+            .map_err(|error| error.to_string())?;
+    } else {
+        let height = 120_i32;
+        let safe_gap = gap.clamp(0, 300);
+        window
+            .set_size(PhysicalSize::new(size.width, height as u32))
+            .map_err(|error| error.to_string())?;
+        window
+            .set_position(PhysicalPosition::new(
+                position.x,
+                position.y + size.height as i32 - height - safe_gap,
+            ))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![set_overlay_gap])
+        .invoke_handler(tauri::generate_handler![set_overlay_gap, set_overlay_dragging])
         .setup(|app| {
+            let decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../icons/icon.png")));
+            let mut reader = decoder.read_info()?;
+            let buffer_size = reader.output_buffer_size().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Ukuran buffer ikon tidak valid",
+                )
+            })?;
+            let mut pixels = vec![0; buffer_size];
+            let info = reader.next_frame(&mut pixels)?;
+            if info.color_type != png::ColorType::Rgba {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Ikon jendela harus memakai format RGBA",
+                )
+                .into());
+            }
+            let icon = tauri::image::Image::new_owned(
+                pixels[..info.buffer_size()].to_vec(),
+                info.width,
+                info.height,
+            );
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_icon(icon)?;
+            }
             if let Some(window) = app.get_webview_window("overlay") {
                 if let Some(monitor) = window.current_monitor()? {
                     let size = monitor.size();
@@ -31,7 +90,8 @@ pub fn run() {
                     let y = monitor_position.y + size.height as i32 - overlay_height - TASKBAR_SAFE_GAP;
                     window.set_size(PhysicalSize::new(size.width, overlay_height as u32))?;
                     window.set_position(PhysicalPosition::new(x, y))?;
-                    window.set_ignore_cursor_events(true)?;
+                    // Overlay harus menerima klik karakter agar animasi interact dapat dipicu.
+                    window.set_ignore_cursor_events(false)?;
                 }
             }
             Ok(())
