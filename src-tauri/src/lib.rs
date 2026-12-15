@@ -29,26 +29,51 @@ fn set_overlay_dragging(app: AppHandle, dragging: bool, gap: i32) -> Result<(), 
         .ok_or("Monitor tidak ditemukan")?;
     let position = monitor.position();
     let size = monitor.size();
-    if dragging {
-        window
-            .set_size(PhysicalSize::new(size.width, size.height))
-            .map_err(|error| error.to_string())?;
-        window
-            .set_position(PhysicalPosition::new(position.x, position.y))
-            .map_err(|error| error.to_string())?;
+    let (target_position, target_size) = if dragging {
+        (
+            PhysicalPosition::new(position.x, position.y),
+            PhysicalSize::new(size.width, size.height),
+        )
     } else {
         let height = 120_i32;
         let safe_gap = gap.clamp(0, 300);
-        window
-            .set_size(PhysicalSize::new(size.width, height as u32))
-            .map_err(|error| error.to_string())?;
-        window
-            .set_position(PhysicalPosition::new(
+        (
+            PhysicalPosition::new(
                 position.x,
                 position.y + size.height as i32 - height - safe_gap,
-            ))
+            ),
+            PhysicalSize::new(size.width, height as u32),
+        )
+    };
+
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
+
+        SetWindowPos(
+            window.hwnd().map_err(|error| error.to_string())?,
+            None,
+            target_position.x,
+            target_position.y,
+            target_size.width as i32,
+            target_size.height as i32,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+        .map_err(|error| error.to_string())?;
+    }
+
+    #[cfg(not(windows))]
+    {
+        window
+            .set_size(target_size)
+            .map_err(|error| error.to_string())?;
+        window
+            .set_position(target_position)
             .map_err(|error| error.to_string())?;
     }
+
     Ok(())
 }
 

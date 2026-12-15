@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Buddy } from "../types";
 
 type BuddyActorProps = {
@@ -37,6 +38,7 @@ export function BuddyOverlay({
 
 function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
   const [frame, setFrame] = useState(0);
+  const [displayedSource, setDisplayedSource] = useState<string | null>(null);
   const frameRef = useRef(0);
   const [category, setCategory] = useState<"standby" | "move" | "interact">(
     "standby",
@@ -49,8 +51,25 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
   const behaviorStep = useRef(0);
   const draggingRef = useRef(false);
   const draggedRef = useRef(false);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const latestPointerRef = useRef<{
+    x: number;
+    y: number;
+    screenY: number;
+  } | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
+  const interactionTimersRef = useRef<number[]>([]);
+  const dragWindowExpandedRef = useRef(false);
+  const dragExpandPromiseRef = useRef<Promise<void> | null>(null);
+  const scaleFactorRef = useRef(1);
   const [isDragging, setIsDragging] = useState(false);
-  const [dragTop, setDragTop] = useState<number | null>(null);
+  const [dragWindowReady, setDragWindowReady] = useState(true);
+  const [dragTop, setDragTopState] = useState<number | null>(null);
+  const dragTopRef = useRef<number | null>(null);
+  const setDragTop = (value: number | null) => {
+    dragTopRef.current = value;
+    setDragTopState(value);
+  };
   const activeAnimation = buddy.animations[category]?.[action]?.frames?.length
     ? buddy.animations[category][action]
     : buddy.animations.standby.idling;
@@ -58,9 +77,27 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
     ? activeAnimation
     : buddy.animations.standby.idling;
   const frames = animation?.frames ?? [];
+  const visibleFrame = frames.length ? frame % frames.length : 0;
+  const currentSource = frames[visibleFrame];
   const isMovingAnimation =
     category === "move" &&
     Boolean(buddy.animations.move[action]?.frames.length);
+
+  useEffect(() => {
+    if (!currentSource) return;
+    let active = true;
+    const image = new Image();
+    image.onload = () => {
+      if (active) setDisplayedSource(currentSource);
+    };
+    image.src = currentSource;
+    if (image.complete && image.naturalWidth > 0) {
+      setDisplayedSource(currentSource);
+    }
+    return () => {
+      active = false;
+    };
+  }, [currentSource]);
 
   useEffect(() => {
     setFrame(0);
@@ -141,17 +178,31 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
   }, [action, category, isMovingAnimation]);
 
   if (!frames.length) return null;
+  const clearInteractionTimers = () => {
+    interactionTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    interactionTimersRef.current = [];
+  };
   const celebrate = () => {
+    clearInteractionTimers();
     setCategory("standby");
     setAction("happy");
-    window.setTimeout(() => {
+    interactionTimersRef.current.push(window.setTimeout(() => {
       setCategory("interact");
       setAction("click");
-    }, 700);
-    window.setTimeout(() => {
+    }, 700));
+    interactionTimersRef.current.push(window.setTimeout(() => {
       setCategory("standby");
       setAction("idling");
-    }, 1300);
+      interactionTimersRef.current = [];
+    }, 1300));
+  };
+  const updateDragTop = (clientY: number, overlay: DOMRect) => {
+    const gap = Math.max(
+      0,
+      Math.min(300, Number(localStorage.getItem("pixbob-overlay-gap") ?? 48)),
+    );
+    const floor = Math.max(0, overlay.height - gap / scaleFactorRef.current - 71);
+    setDragTop(Math.max(0, Math.min(floor, clientY - overlay.top - 36)));
   };
   return (
     <div
@@ -159,95 +210,220 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
       onPointerDown={(event) => {
         draggingRef.current = true;
         draggedRef.current = false;
-        setIsDragging(true);
-        setCategory("interact");
-        setAction(
-          buddy.animations.interact.drag?.frames.length ? "drag" : "click",
-        );
-        void invoke("set_overlay_dragging", {
-          dragging: true,
-          gap: Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
-        }).catch(() => undefined);
+        pointerStartRef.current = { x: event.clientX, y: event.clientY };
+        latestPointerRef.current = {
+          x: event.clientX,
+          y: event.clientY,
+          screenY: event.screenY,
+        };
+        setDragWindowReady(true);
+        dragWindowExpandedRef.current = false;
+        dragExpandPromiseRef.current = null;
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
         if (!draggingRef.current) return;
-        draggedRef.current = true;
-        const overlay =
-          event.currentTarget.parentElement?.getBoundingClientRect();
+        latestPointerRef.current = {
+          x: event.clientX,
+          y: event.clientY,
+          screenY: event.screenY,
+        };
+        const overlayElement = event.currentTarget.parentElement;
+        if (!draggedRef.current) {
+          const start = pointerStartRef.current;
+          if (
+            !start ||
+            Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6
+          ) {
+            return;
+          }
+          draggedRef.current = true;
+          setIsDragging(true);
+          setDragWindowReady(false);
+          setCategory("interact");
+          setAction(
+            buddy.animations.interact.drag?.frames.length ? "drag" : "click",
+          );
+          if (clickTimerRef.current !== null) {
+            window.clearTimeout(clickTimerRef.current);
+            clickTimerRef.current = null;
+          }
+          const gap = Math.max(
+            0,
+            Math.min(300, Number(localStorage.getItem("pixbob-overlay-gap") ?? 48)),
+          );
+          dragExpandPromiseRef.current = new Promise<void>((resolve) => {
+            requestAnimationFrame(() => {
+              void invoke("set_overlay_dragging", { dragging: true, gap })
+                .then(async () => {
+                  const currentWindow = getCurrentWindow();
+                  const [scaleFactor, outerPosition] = await Promise.all([
+                    currentWindow.scaleFactor().catch(() => 1),
+                    currentWindow.outerPosition().catch(() => null),
+                  ]);
+                  scaleFactorRef.current = scaleFactor;
+                  requestAnimationFrame(() => {
+                    dragWindowExpandedRef.current = true;
+                    const latest = latestPointerRef.current;
+                    const bounds = overlayElement?.getBoundingClientRect();
+                    if (latest && bounds) {
+                      const windowTop = outerPosition
+                        ? outerPosition.y / scaleFactor
+                        : window.screenY;
+                      updateDragTop(latest.screenY - windowTop, bounds);
+                    }
+                    setDragWindowReady(true);
+                    resolve();
+                  });
+                })
+                .catch(() => {
+                  dragWindowExpandedRef.current = true;
+                  setDragWindowReady(true);
+                  resolve();
+                });
+            });
+          });
+        }
         const next = Math.max(
           4,
           Math.min(96, (event.clientX / Math.max(1, window.innerWidth)) * 100),
         );
         positionRef.current = next;
         setPosition(next);
-        if (overlay) {
-          setDragTop(
-            Math.max(
-              0,
-              Math.min(overlay.height - 72, event.clientY - overlay.top - 36),
-            ),
-          );
+        const overlay = overlayElement?.getBoundingClientRect();
+        if (dragWindowExpandedRef.current && overlay) {
+          updateDragTop(event.clientY, overlay);
         }
       }}
-      onPointerUp={(event) => {
+      onPointerUp={async (event) => {
         if (!draggingRef.current) return;
         draggingRef.current = false;
         setIsDragging(false);
+        latestPointerRef.current = {
+          x: event.clientX,
+          y: event.clientY,
+          screenY: event.screenY,
+        };
+        const overlayElement = event.currentTarget.parentElement;
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
-        if (!draggedRef.current) {
-          void invoke("set_overlay_dragging", {
-            dragging: false,
-            gap: Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
-          }).catch(() => undefined);
-          return;
+        pointerStartRef.current = null;
+        if (!draggedRef.current) return;
+        if (dragExpandPromiseRef.current) await dragExpandPromiseRef.current;
+        const overlay = overlayElement?.getBoundingClientRect();
+        if (overlay && latestPointerRef.current) {
+          const currentWindow = getCurrentWindow();
+          const [scaleFactor, outerPosition] = await Promise.all([
+            currentWindow.scaleFactor().catch(() => scaleFactorRef.current),
+            currentWindow.outerPosition().catch(() => null),
+          ]);
+          scaleFactorRef.current = scaleFactor;
+          const windowTop = outerPosition
+            ? outerPosition.y / scaleFactor
+            : window.screenY;
+          updateDragTop(latestPointerRef.current.screenY - windowTop, overlay);
         }
         setCategory("interact");
         setAction(
           buddy.animations.interact.fall?.frames.length ? "fall" : "idling",
         );
-        const start = dragTop ?? 0;
-        const target = Math.max(0, window.innerHeight - 72);
-        const startedAt = performance.now();
+        const gap = Math.max(
+          0,
+          Math.min(300, Number(localStorage.getItem("pixbob-overlay-gap") ?? 48)),
+        );
+        const target = Math.max(
+          0,
+          window.innerHeight - 71 - gap / scaleFactorRef.current,
+        );
+        const start = Math.min(target, dragTopRef.current ?? 0);
+        let previousTime = performance.now();
+        let positionY = start;
+        let velocityY = 0;
+        const gravity = 1200;
+        const maxFallSpeed = 520;
+        const landingEaseDistance = 36;
         const fall = (time: number) => {
-          const progress = Math.min(1, (time - startedAt) / 850);
-          const eased = progress * progress * (3 - 2 * progress);
-          setDragTop(start + (target - start) * eased);
-          if (progress < 1) {
+          const delta = Math.min(0.03, Math.max(0, (time - previousTime) / 1000));
+          previousTime = time;
+          const remaining = Math.max(0, target - positionY);
+          if (remaining <= landingEaseDistance) {
+            velocityY = 0;
+            positionY += remaining * Math.min(1, delta * 12);
+            if (target - positionY < 0.5) positionY = target;
+          } else {
+            velocityY = Math.min(maxFallSpeed, velocityY + gravity * delta);
+            positionY = Math.min(
+              target - landingEaseDistance,
+              positionY + velocityY * delta,
+            );
+          }
+          setDragTop(positionY);
+          if (positionY < target) {
             requestAnimationFrame(fall);
             return;
           }
-          setDragTop(null);
-          setCategory("standby");
-          setAction("idling");
-          void invoke("set_overlay_dragging", {
-            dragging: false,
-            gap: Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
-          }).catch(() => undefined);
+          void invoke("set_overlay_dragging", { dragging: false, gap })
+            .catch(() => undefined)
+            .finally(() => {
+              dragWindowExpandedRef.current = false;
+              dragExpandPromiseRef.current = null;
+              setDragWindowReady(true);
+              setDragTop(null);
+              setCategory("standby");
+              setAction("idling");
+            });
         };
         requestAnimationFrame(fall);
       }}
       onPointerCancel={(event) => {
         draggingRef.current = false;
+        pointerStartRef.current = null;
         setIsDragging(false);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
-        void invoke("set_overlay_dragging", {
-          dragging: false,
-          gap: Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
-        }).catch(() => undefined);
-        setDragTop(null);
+        if (draggedRef.current) {
+          void (dragExpandPromiseRef.current ?? Promise.resolve())
+            .then(() =>
+              invoke("set_overlay_dragging", {
+                dragging: false,
+                gap: Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
+              }),
+            )
+            .catch(() => undefined)
+            .finally(() => {
+              dragWindowExpandedRef.current = false;
+              dragExpandPromiseRef.current = null;
+              setDragWindowReady(true);
+              setDragTop(null);
+            });
+        } else {
+          dragWindowExpandedRef.current = false;
+          dragExpandPromiseRef.current = null;
+          setDragWindowReady(true);
+          setDragTop(null);
+        }
         setCategory("standby");
         setAction("idling");
       }}
       onClick={() => {
-        if (!draggedRef.current) celebrate();
-        draggedRef.current = false;
+        if (draggedRef.current) {
+          draggedRef.current = false;
+          return;
+        }
+        if (clickTimerRef.current !== null) return;
+        clickTimerRef.current = window.setTimeout(() => {
+          clickTimerRef.current = null;
+          celebrate();
+        }, 240);
       }}
       onDoubleClick={() => {
+        if (clickTimerRef.current !== null) {
+          window.clearTimeout(clickTimerRef.current);
+          clickTimerRef.current = null;
+        }
+        clearInteractionTimers();
         setCategory("interact");
         setAction(
           buddy.animations.interact.double_click?.frames.length
@@ -262,13 +438,14 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
         bottom: dragTop === null ? "7px" : "auto",
         transform: `translateX(-50%) scaleX(${direction})`,
         transition: isDragging ? "none" : undefined,
+        visibility: dragWindowReady ? undefined : "hidden",
         filter: shadowEnabled
           ? `drop-shadow(3px 3px 0 rgb(13 11 24 / ${shadowOpacity}%))`
           : "none",
       }}
     >
       <img
-        src={frames[frame]}
+        src={displayedSource ?? currentSource}
         alt=""
         draggable={false}
         onDragStart={(event) => event.preventDefault()}
