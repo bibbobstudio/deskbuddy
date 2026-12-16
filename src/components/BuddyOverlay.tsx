@@ -7,16 +7,19 @@ type BuddyActorProps = {
   buddy: Buddy;
   shadowEnabled: boolean;
   shadowOpacity: number;
+  taskbarGap: number;
 };
 
 export function BuddyOverlay({
   buddies,
   shadowEnabled = true,
   shadowOpacity = 60,
+  taskbarGap = 48,
 }: {
   buddies: Buddy[];
   shadowEnabled?: boolean;
   shadowOpacity?: number;
+  taskbarGap?: number;
 }) {
   const visibleBuddies = buddies.filter((buddy) => buddy.isVisibleOnScreen);
   return (
@@ -27,6 +30,7 @@ export function BuddyOverlay({
           buddy={buddy}
           shadowEnabled={shadowEnabled}
           shadowOpacity={shadowOpacity}
+          taskbarGap={taskbarGap}
         />
       ))}
       {!visibleBuddies.length && (
@@ -36,7 +40,9 @@ export function BuddyOverlay({
   );
 }
 
-function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
+function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyActorProps) {
+  const actorRef = useRef<HTMLDivElement>(null);
+  const hitRectSequenceRef = useRef(0);
   const [frame, setFrame] = useState(0);
   const [displayedSource, setDisplayedSource] = useState<string | null>(null);
   const frameRef = useRef(0);
@@ -82,6 +88,45 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
   const isMovingAnimation =
     category === "move" &&
     Boolean(buddy.animations.move[action]?.frames.length);
+
+  useEffect(() => {
+    const actor = actorRef.current;
+    if (!actor || isDragging) return;
+    const sequence = ++hitRectSequenceRef.current;
+    const rect = actor.getBoundingClientRect();
+    void (async () => {
+      const currentWindow = getCurrentWindow();
+      const [scaleFactor, outerPosition] = await Promise.all([
+        currentWindow.scaleFactor().catch(() => 1),
+        currentWindow.outerPosition().catch(() => null),
+      ]);
+      if (
+        !actor.isConnected ||
+        sequence !== hitRectSequenceRef.current
+      ) return;
+      const originX = outerPosition?.x ?? 0;
+      const originY = outerPosition?.y ?? 0;
+      const padding = 4 * scaleFactor;
+      await invoke("set_overlay_buddy_hit_rect", {
+        buddyId: buddy.id,
+        x: Math.round(originX + rect.left * scaleFactor - padding),
+        y: Math.round(originY + rect.top * scaleFactor - padding),
+        width: Math.round(rect.width * scaleFactor + padding * 2),
+        height: Math.round(rect.height * scaleFactor + padding * 2),
+      });
+    })().catch(() => undefined);
+  }, [buddy.id, position, dragTop, dragWindowReady, isDragging, taskbarGap]);
+
+  useEffect(() => () => {
+    hitRectSequenceRef.current += 1;
+    void invoke("set_overlay_buddy_hit_rect", {
+      buddyId: buddy.id,
+      x: null,
+      y: null,
+      width: null,
+      height: null,
+    }).catch(() => undefined);
+  }, [buddy.id]);
 
   useEffect(() => {
     if (!currentSource) return;
@@ -197,15 +242,13 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
     }, 1300));
   };
   const updateDragTop = (clientY: number, overlay: DOMRect) => {
-    const gap = Math.max(
-      0,
-      Math.min(300, Number(localStorage.getItem("pixbob-overlay-gap") ?? 48)),
-    );
+    const gap = Math.max(0, Math.min(300, taskbarGap));
     const floor = Math.max(0, overlay.height - gap / scaleFactorRef.current - 71);
     setDragTop(Math.max(0, Math.min(floor, clientY - overlay.top - 14)));
   };
   return (
     <div
+      ref={actorRef}
       className="buddy-actor"
       onPointerDown={(event) => {
         draggingRef.current = true;
@@ -248,10 +291,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
             window.clearTimeout(clickTimerRef.current);
             clickTimerRef.current = null;
           }
-          const gap = Math.max(
-            0,
-            Math.min(300, Number(localStorage.getItem("pixbob-overlay-gap") ?? 48)),
-          );
+          const gap = Math.max(0, Math.min(300, taskbarGap));
           dragExpandPromiseRef.current = new Promise<void>((resolve) => {
             requestAnimationFrame(() => {
               void invoke("set_overlay_dragging", { dragging: true, gap })
@@ -311,6 +351,9 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
         pointerStartRef.current = null;
         if (!draggedRef.current) return;
         if (dragExpandPromiseRef.current) await dragExpandPromiseRef.current;
+        await invoke("set_overlay_drag_capture", { capturing: false }).catch(
+          () => undefined,
+        );
         const overlay = overlayElement?.getBoundingClientRect();
         if (overlay && latestPointerRef.current) {
           const currentWindow = getCurrentWindow();
@@ -328,10 +371,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
         setAction(
           buddy.animations.interact.fall?.frames.length ? "fall" : "idling",
         );
-        const gap = Math.max(
-          0,
-          Math.min(300, Number(localStorage.getItem("pixbob-overlay-gap") ?? 48)),
-        );
+        const gap = Math.max(0, Math.min(300, taskbarGap));
         const target = Math.max(
           0,
           window.innerHeight - 71 - gap / scaleFactorRef.current,
@@ -388,7 +428,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
             .then(() =>
               invoke("set_overlay_dragging", {
                 dragging: false,
-                gap: Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
+                gap: taskbarGap,
               }),
             )
             .catch(() => undefined)
@@ -431,11 +471,13 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
             : "click",
         );
       }}
-      title={`${buddy.name} — click to interact`}
       style={{
         left: `${position}%`,
         top: dragTop === null ? undefined : `${dragTop}px`,
-        bottom: dragTop === null ? "7px" : "auto",
+        bottom:
+          dragTop === null
+            ? `${taskbarGap / Math.max(1, window.devicePixelRatio) + 7}px`
+            : "auto",
         transform: `translateX(-50%) scaleX(${direction})`,
         transition: isDragging ? "none" : undefined,
         visibility: dragWindowReady ? undefined : "hidden",

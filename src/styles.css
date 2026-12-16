@@ -55,7 +55,7 @@ button:hover { border-color: #f0c96a; transform: translate(-1px, -1px); box-shad
 .notice { border: 2px solid #f0c96a; border-radius: 3px; box-shadow: 4px 4px 0 #0d0b18; }
 .buddy-actor { filter: drop-shadow(3px 3px 0 #0d0b18); }
 .overlay-root, body:has(.overlay-root), body:has(.overlay-root) #root { background: transparent !important; }
-html:has(.overlay-root), html:has(.overlay-root) body, html:has(.overlay-root) #root, body.overlay-window, body.overlay-window #root { margin: 0; min-width: 0; width: 100vw; height: 100vh; overflow: hidden; background: transparent !important; }
+html:has(.overlay-root), html:has(.overlay-root) body, html:has(.overlay-root) #root, html.overlay-window, body.overlay-window, body.overlay-window #root { margin: 0; min-width: 0; width: 100vw; height: 100vh; overflow: hidden; background: transparent !important; }
 body.overlay-window .buddy-overlay { inset: 0; width: 100vw; height: 100vh; background: transparent !important; border: 0 !important; outline: 0 !important; box-shadow: none !important; }
 .buddy-overlay:only-child { position: fixed; inset: 0; height: 100vh; background: transparent; }
 .app-shell, .buddy-card, .hint, .modal, .animation-slot, .form-row input, .form-row select, .add-action input, .slot-preview, .buddy-card button, .modal button { border-radius: 0; }
