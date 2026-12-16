@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { loadBuddies, saveBuddies } from "./storage";
 import {
+  animationActionLabel,
   animationActions,
   emptyAnimations,
   starterBuddies,
@@ -334,7 +335,7 @@ function BuddyModal({
   };
   return (
     <div className="modal-backdrop">
-      <form className="modal" onSubmit={submit}>
+      <form className="modal buddy-modal" onSubmit={submit}>
         <div className="modal-header">
           <h2>{initial ? "Edit Buddy" : "New Buddy"}</h2>
           <button type="button" onClick={onClose}>
@@ -475,7 +476,7 @@ function AnimationSlot({
   const input = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState(0);
   const frameRef = useRef(0);
-  const label = action.split(".").pop() ?? action;
+  const label = animationActionLabel(action.split(".").pop() ?? action);
   useEffect(() => {
     if (!animation.frames.length) return;
     frameRef.current = 0;
@@ -591,7 +592,7 @@ function FrameEditorModal({
   );
   const [previewFrame, setPreviewFrame] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const label = action.split(".").pop() ?? action;
+  const label = animationActionLabel(action.split(".").pop() ?? action);
   const add = async (files: FileList) => {
     const selected = [...files].filter(
       (file) => file.type === "image/png" || file.name.endsWith(".png"),

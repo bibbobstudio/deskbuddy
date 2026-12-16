@@ -435,6 +435,9 @@ button:hover { border-color: #ff8800; }
 .settings-modal .shadow-opacity-setting strong { flex: 0 0 40px; text-align: right; }
 .settings-modal .modal-actions { position: static; margin: 18px -22px -16px; padding: 12px 22px 16px; }
 .settings-modal .modal-actions button { min-height: 38px; }
+.buddy-modal .modal-header { align-items: center; margin-bottom: 16px; }
+.buddy-modal .modal-header h2 { font-size: 20px !important; line-height: 1.2; }
+.buddy-modal .modal-header > button { display: grid; place-items: center; width: 40px; height: 40px; min-width: 40px; padding: 0; font-size: 14px; }
 @media (max-width: 560px) {
   .settings-modal { width: min(100%, 460px); padding: 16px 18px 14px; }
   .settings-modal .modal-actions { margin: 16px -18px -14px; padding: 12px 18px 14px; }

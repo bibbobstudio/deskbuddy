@@ -202,7 +202,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity }: BuddyActorProps) {
       Math.min(300, Number(localStorage.getItem("pixbob-overlay-gap") ?? 48)),
     );
     const floor = Math.max(0, overlay.height - gap / scaleFactorRef.current - 71);
-    setDragTop(Math.max(0, Math.min(floor, clientY - overlay.top - 36)));
+    setDragTop(Math.max(0, Math.min(floor, clientY - overlay.top - 14)));
   };
   return (
     <div
