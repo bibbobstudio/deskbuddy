@@ -11,6 +11,7 @@ import {
 } from "./types";
 import { exportBuddy, importBuddy } from "./zipService";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { save as saveFile } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import deskbuddyWordmark from "./assets/deskbuddy-wordmark.png";
 
@@ -41,10 +42,16 @@ export default function App() {
     loadBuddies(starterBuddies),
   );
   const [editing, setEditing] = useState<Buddy | null>(null);
+  const [deleting, setDeleting] = useState<Buddy | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => saveBuddies(buddies), [buddies]);
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(""), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
   useEffect(() => {
     const storedGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 48);
     void invoke("set_overlay_gap", {
@@ -81,13 +88,29 @@ export default function App() {
     }
   };
   const download = async (buddy: Buddy) => {
-    const blob = await exportBuddy(buddy);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${buddy.name}.zip`;
-    link.click();
-    URL.revokeObjectURL(url);
+    try {
+      const blob = await exportBuddy(buddy);
+      const filename = `${buddy.name}.zip`;
+      if (isTauri()) {
+        const path = await saveFile({
+          defaultPath: filename,
+          filters: [{ name: "ZIP archive", extensions: ["zip"] }],
+        });
+        if (!path) return;
+        const contents = Array.from(new Uint8Array(await blob.arrayBuffer()));
+        await invoke("write_export_file", { path, contents });
+        setNotice("Buddy exported successfully.");
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Buddy export failed.");
+    }
   };
   return (
     <main
@@ -138,10 +161,7 @@ export default function App() {
               key={b.id}
               buddy={b}
               onEdit={() => setEditing(b)}
-              onDelete={() => {
-                if (confirm(`Hapus Buddy ${b.name}?`))
-                  setBuddies((list) => list.filter((x) => x.id !== b.id));
-              }}
+              onDelete={() => setDeleting(b)}
               onExport={() => download(b)}
               onToggle={() =>
                 setBuddies((list) =>
@@ -192,8 +212,56 @@ export default function App() {
           onSave={save}
         />
       )}
+      {deleting && (
+        <DeleteBuddyDialog
+          buddyName={deleting.name}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            setBuddies((list) => list.filter((buddy) => buddy.id !== deleting.id));
+            setDeleting(null);
+          }}
+        />
+      )}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
     </main>
+  );
+}
+
+function DeleteBuddyDialog({
+  buddyName,
+  onCancel,
+  onConfirm,
+}: {
+  buddyName: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div
+      className="modal-backdrop delete-dialog-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <section
+        className="modal delete-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-describedby="delete-buddy-message"
+      >
+        <p id="delete-buddy-message">
+          Are you sure you want to delete <strong>{buddyName}</strong>?
+        </p>
+        <div className="modal-actions">
+          <button type="button" onClick={onCancel} autoFocus>
+            Cancel
+          </button>
+          <button type="button" className="delete-confirm-button" onClick={onConfirm}>
+            Delete Buddy
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -374,29 +442,10 @@ function BuddyModal({
           </label>
           <label>
             Frame duration (ms)
-            <input
-              type="number"
-              min="16"
-              max="2000"
-              value={frameDuration}
-              onChange={(e) =>
-                setFrameDuration(
-                  e.target.value === ""
-                    ? ""
-                    : Math.min(2000, Math.max(0, Number(e.target.value))),
-                )
-              }
-            />
             <select
-              aria-label="Recommended frame duration"
               value={frameDuration === "" ? "" : frameDuration}
-              onChange={(e) =>
-                setFrameDuration(
-                  e.target.value === "" ? "" : Number(e.target.value),
-                )
-              }
+              onChange={(e) => setFrameDuration(Number(e.target.value))}
             >
-              <option value="">Recommended durations</option>
               <option value="33">33 ms · 30 FPS</option>
               <option value="50">50 ms · 20 FPS</option>
               <option value="100">100 ms · 10 FPS</option>

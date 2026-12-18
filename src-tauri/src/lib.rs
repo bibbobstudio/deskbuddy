@@ -139,6 +139,11 @@ fn set_overlay_gap(app: AppHandle, gap: i32) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn write_export_file(path: String, contents: Vec<u8>) -> Result<(), String> {
+    std::fs::write(path, contents).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn set_overlay_dragging(app: AppHandle, dragging: bool, gap: i32) -> Result<(), String> {
     let _ = gap;
     let window = app
@@ -161,11 +166,13 @@ fn set_overlay_dragging(app: AppHandle, dragging: bool, gap: i32) -> Result<(), 
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             set_overlay_gap,
             set_overlay_dragging,
-            set_overlay_buddy_hit_rect
+            set_overlay_buddy_hit_rect,
+            write_export_file
         ])
         .setup(|app| {
             let decoder =
