@@ -64,6 +64,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
     y: number;
     screenY: number;
   } | null>(null);
+  const pointerSamplesRef = useRef<{ x: number; y: number; time: number }[]>([]);
   const clickTimerRef = useRef<number | null>(null);
   const interactionTimersRef = useRef<number[]>([]);
   const dragWindowExpandedRef = useRef(false);
@@ -247,6 +248,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
     interactionTimersRef.current = [];
   };
   const finishLanding = () => {
+    clearInteractionTimers();
     const landing = buddy.animations.interact.landing;
     if (!landing?.frames.length) {
       fallOrLandingRef.current = false;
@@ -254,7 +256,6 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
       setAction("idling");
       return;
     }
-    clearInteractionTimers();
     fallOrLandingRef.current = true;
     setCategory("interact");
     setAction("landing");
@@ -292,6 +293,27 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
     const floor = Math.max(0, overlay.height - gap / scaleFactorRef.current - 71);
     setDragTop(Math.max(0, Math.min(floor, clientY - overlay.top - 14)));
   };
+  const recordPointerSample = (x: number, y: number) => {
+    const time = performance.now();
+    const samples = pointerSamplesRef.current;
+    samples.push({ x, y, time });
+    while (samples.length > 2 && time - samples[0].time > 180) samples.shift();
+  };
+  const estimateThrowVelocity = () => {
+    const samples = pointerSamplesRef.current;
+    if (samples.length < 2) return null;
+    const last = samples[samples.length - 1];
+    const first = samples.find((sample) => last.time - sample.time >= 45) ?? samples[0];
+    const elapsed = (last.time - first.time) / 1000;
+    if (elapsed <= 0) return null;
+    const velocityX = (last.x - first.x) / elapsed;
+    const velocityY = (last.y - first.y) / elapsed;
+    if (Math.hypot(velocityX, velocityY) < 700) return null;
+    return {
+      x: Math.max(-1200, Math.min(1200, velocityX)),
+      y: Math.max(-1050, Math.min(650, velocityY)),
+    };
+  };
   return (
     <div
       ref={actorRef}
@@ -305,6 +327,8 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
           y: event.clientY,
           screenY: event.screenY,
         };
+        pointerSamplesRef.current = [];
+        recordPointerSample(event.clientX, event.clientY);
         setDragWindowReady(true);
         dragWindowExpandedRef.current = false;
         dragExpandPromiseRef.current = null;
@@ -317,6 +341,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
           y: event.clientY,
           screenY: event.screenY,
         };
+        recordPointerSample(event.clientX, event.clientY);
         const overlayElement = event.currentTarget.parentElement;
         if (!draggedRef.current) {
           const start = pointerStartRef.current;
@@ -392,6 +417,9 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
           y: event.clientY,
           screenY: event.screenY,
         };
+        recordPointerSample(event.clientX, event.clientY);
+        const throwVelocity = draggedRef.current ? estimateThrowVelocity() : null;
+        pointerSamplesRef.current = [];
         const overlayElement = event.currentTarget.parentElement;
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
@@ -413,10 +441,11 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
             : window.screenY;
           updateDragTop(latestPointerRef.current.screenY - windowTop, overlay);
         }
+        const throwAnimation = buddy.animations.interact.throw;
+        const isThrow = Boolean(throwVelocity);
+        const canPlayThrow = Boolean(isThrow && throwAnimation?.frames.length);
         setCategory("interact");
-        setAction(
-          buddy.animations.interact.fall?.frames.length ? "fall" : "idling",
-        );
+        setAction(canPlayThrow ? "throw" : "fall");
         const gap = Math.max(0, Math.min(300, taskbarGap));
         const target = Math.max(
           0,
@@ -425,24 +454,62 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
         const start = Math.min(target, dragTopRef.current ?? 0);
         let previousTime = performance.now();
         let positionY = start;
-        let velocityY = 0;
+        let velocityY = isThrow && throwVelocity ? throwVelocity.y : 0;
+        let velocityX = isThrow && throwVelocity ? throwVelocity.x : 0;
+        if (
+          isThrow &&
+          Math.abs(velocityX) > Math.abs(velocityY) &&
+          velocityY > -180
+        ) {
+          velocityY = -520;
+        }
         const gravity = 1200;
         const maxFallSpeed = 520;
         const landingEaseDistance = 36;
         const fall = (time: number) => {
           const delta = Math.min(0.03, Math.max(0, (time - previousTime) / 1000));
           previousTime = time;
-          const remaining = Math.max(0, target - positionY);
-          if (remaining <= landingEaseDistance) {
-            velocityY = 0;
-            positionY += remaining * Math.min(1, delta * 12);
-            if (target - positionY < 0.5) positionY = target;
-          } else {
+          if (isThrow) {
             velocityY = Math.min(maxFallSpeed, velocityY + gravity * delta);
-            positionY = Math.min(
-              target - landingEaseDistance,
-              positionY + velocityY * delta,
-            );
+            positionY += velocityY * delta;
+            if (positionY < 0) {
+              positionY = 0;
+              velocityY = Math.max(0, velocityY);
+            }
+            if (canPlayThrow && velocityY >= 0) setAction("fall");
+            velocityX *= Math.exp(-1.35 * delta);
+            let nextX = positionRef.current + velocityX * delta / Math.max(1, window.innerWidth) * 100;
+            if (nextX <= 4 || nextX >= 96) {
+              nextX = Math.max(4, Math.min(96, nextX));
+              velocityX = 0;
+            }
+            positionRef.current = nextX;
+            setPosition(nextX);
+            if (Math.abs(velocityX) > 20) {
+              const nextDirection = velocityX < 0 ? -1 : 1;
+              directionRef.current = nextDirection;
+              setDirection(nextDirection);
+            }
+            const remaining = Math.max(0, target - positionY);
+            if (velocityY >= 0 && remaining <= landingEaseDistance) {
+              velocityY = 0;
+              positionY += remaining * Math.min(1, delta * 12);
+              if (target - positionY < 0.5) positionY = target;
+            }
+            if (positionY >= target) positionY = target;
+          } else {
+            const remaining = Math.max(0, target - positionY);
+            if (remaining <= landingEaseDistance) {
+              velocityY = 0;
+              positionY += remaining * Math.min(1, delta * 12);
+              if (target - positionY < 0.5) positionY = target;
+            } else {
+              velocityY = Math.min(maxFallSpeed, velocityY + gravity * delta);
+              positionY = Math.min(
+                target - landingEaseDistance,
+                positionY + velocityY * delta,
+              );
+            }
           }
           setDragTop(positionY);
           if (positionY < target) {
@@ -468,6 +535,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
         draggingRef.current = false;
         fallOrLandingRef.current = false;
         pointerStartRef.current = null;
+        pointerSamplesRef.current = [];
         setIsDragging(false);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);

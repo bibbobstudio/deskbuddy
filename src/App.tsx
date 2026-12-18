@@ -43,6 +43,7 @@ export default function App() {
   );
   const [editing, setEditing] = useState<Buddy | null>(null);
   const [deleting, setDeleting] = useState<Buddy | null>(null);
+  const [openBuddyActions, setOpenBuddyActions] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -160,6 +161,10 @@ export default function App() {
             <BuddyCard
               key={b.id}
               buddy={b}
+              actionsOpen={openBuddyActions === b.id}
+              onToggleActions={() =>
+                setOpenBuddyActions((current) => current === b.id ? null : b.id)
+              }
               onEdit={() => setEditing(b)}
               onDelete={() => setDeleting(b)}
               onExport={() => download(b)}
@@ -267,23 +272,31 @@ function DeleteBuddyDialog({
 
 function BuddyCard({
   buddy,
+  actionsOpen,
+  onToggleActions,
   onEdit,
   onDelete,
   onExport,
   onToggle,
 }: {
   buddy: Buddy;
+  actionsOpen: boolean;
+  onToggleActions: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onExport: () => void;
   onToggle: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const preview = buddy.animations.standby.idling?.frames[0];
   return (
     <article
-      className={`buddy-card ${open ? "actions-open" : ""}`}
+      className={`buddy-card ${actionsOpen ? "actions-open" : ""}`}
       onClick={onEdit}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleActions();
+      }}
     >
       <div className="avatar">
         {preview ? (
@@ -299,7 +312,7 @@ function BuddyCard({
           {buddy.behaviorMode ?? "balanced"}
         </p>
       </div>
-      {open && (
+      {actionsOpen && (
         <>
           <button
             className="export-button"
@@ -343,7 +356,7 @@ function BuddyCard({
         className="card-action card-menu-toggle"
         onClick={(e) => {
           e.stopPropagation();
-          setOpen((v) => !v);
+          onToggleActions();
         }}
       >
         J

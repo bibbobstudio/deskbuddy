@@ -4,6 +4,10 @@ import App from './App';
 import OverlayApp from './OverlayApp';
 import './styles.css';
 
+document.addEventListener('contextmenu', (event) => event.preventDefault(), {
+  capture: true,
+});
+
 const isOverlay = new URLSearchParams(window.location.search).has('overlay');
 if (isOverlay) {
   document.documentElement.classList.add('overlay-window');
