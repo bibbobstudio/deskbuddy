@@ -56,6 +56,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
   const directionRef = useRef<1 | -1>(1);
   const behaviorStep = useRef(0);
   const draggingRef = useRef(false);
+  const fallOrLandingRef = useRef(false);
   const draggedRef = useRef(false);
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const latestPointerRef = useRef<{
@@ -76,6 +77,24 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
     dragTopRef.current = value;
     setDragTopState(value);
   };
+  const syncNativeHitRect = async () => {
+    const actor = actorRef.current;
+    if (!actor) return;
+    const rect = actor.getBoundingClientRect();
+    const currentWindow = getCurrentWindow();
+    const [scaleFactor, outerPosition] = await Promise.all([
+      currentWindow.scaleFactor().catch(() => 1),
+      currentWindow.outerPosition().catch(() => null),
+    ]);
+    const padding = 4 * scaleFactor;
+    await invoke("set_overlay_buddy_hit_rect", {
+      buddyId: buddy.id,
+      x: Math.round((outerPosition?.x ?? 0) + rect.left * scaleFactor - padding),
+      y: Math.round((outerPosition?.y ?? 0) + rect.top * scaleFactor - padding),
+      width: Math.round(rect.width * scaleFactor + padding * 2),
+      height: Math.round(rect.height * scaleFactor + padding * 2),
+    });
+  };
   const activeAnimation = buddy.animations[category]?.[action]?.frames?.length
     ? buddy.animations[category][action]
     : buddy.animations.standby.idling;
@@ -91,7 +110,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
 
   useEffect(() => {
     const actor = actorRef.current;
-    if (!actor || isDragging) return;
+    if (!actor || isDragging || dragWindowExpandedRef.current) return;
     const sequence = ++hitRectSequenceRef.current;
     const rect = actor.getBoundingClientRect();
     void (async () => {
@@ -185,7 +204,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
           ? ["move", "move", "standby"]
           : ["standby", "move"];
     const timer = window.setInterval(() => {
-      if (draggingRef.current) return;
+      if (draggingRef.current || fallOrLandingRef.current) return;
       const preferred = pattern[behaviorStep.current % pattern.length];
       behaviorStep.current += 1;
       let selectedCategory: "standby" | "move" = preferred;
@@ -227,8 +246,35 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
     interactionTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     interactionTimersRef.current = [];
   };
+  const finishLanding = () => {
+    const landing = buddy.animations.interact.landing;
+    if (!landing?.frames.length) {
+      fallOrLandingRef.current = false;
+      setCategory("standby");
+      setAction("idling");
+      return;
+    }
+    clearInteractionTimers();
+    fallOrLandingRef.current = true;
+    setCategory("interact");
+    setAction("landing");
+    const duration = landing.frames.reduce(
+      (total, _, index) =>
+        total + (landing.frameDurations?.[index] ?? 1000 / Math.max(1, buddy.fps)),
+      0,
+    );
+    interactionTimersRef.current.push(
+      window.setTimeout(() => {
+        fallOrLandingRef.current = false;
+        setCategory("standby");
+        setAction("idling");
+        interactionTimersRef.current = [];
+      }, duration),
+    );
+  };
   const celebrate = () => {
     clearInteractionTimers();
+    fallOrLandingRef.current = false;
     setCategory("standby");
     setAction("happy");
     interactionTimersRef.current.push(window.setTimeout(() => {
@@ -281,6 +327,8 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
             return;
           }
           draggedRef.current = true;
+          clearInteractionTimers();
+          fallOrLandingRef.current = false;
           setIsDragging(true);
           setDragWindowReady(false);
           setCategory("interact");
@@ -350,10 +398,8 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
         }
         pointerStartRef.current = null;
         if (!draggedRef.current) return;
+        fallOrLandingRef.current = true;
         if (dragExpandPromiseRef.current) await dragExpandPromiseRef.current;
-        await invoke("set_overlay_drag_capture", { capturing: false }).catch(
-          () => undefined,
-        );
         const overlay = overlayElement?.getBoundingClientRect();
         if (overlay && latestPointerRef.current) {
           const currentWindow = getCurrentWindow();
@@ -403,28 +449,36 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
             requestAnimationFrame(fall);
             return;
           }
-          void invoke("set_overlay_dragging", { dragging: false, gap })
-            .catch(() => undefined)
-            .finally(() => {
-              dragWindowExpandedRef.current = false;
-              dragExpandPromiseRef.current = null;
-              setDragWindowReady(true);
-              setDragTop(null);
-              setCategory("standby");
-              setAction("idling");
-            });
+          setDragTop(null);
+          finishLanding();
+          requestAnimationFrame(() => {
+            void syncNativeHitRect()
+              .then(() => invoke("set_overlay_dragging", { dragging: false, gap }))
+              .catch(() => undefined)
+              .finally(() => {
+                dragWindowExpandedRef.current = false;
+                dragExpandPromiseRef.current = null;
+                setDragWindowReady(true);
+              });
+          });
         };
         requestAnimationFrame(fall);
       }}
       onPointerCancel={(event) => {
         draggingRef.current = false;
+        fallOrLandingRef.current = false;
         pointerStartRef.current = null;
         setIsDragging(false);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
         if (draggedRef.current) {
+          setDragTop(null);
           void (dragExpandPromiseRef.current ?? Promise.resolve())
+            .then(
+              () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+            )
+            .then(() => syncNativeHitRect())
             .then(() =>
               invoke("set_overlay_dragging", {
                 dragging: false,
@@ -436,7 +490,6 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
               dragWindowExpandedRef.current = false;
               dragExpandPromiseRef.current = null;
               setDragWindowReady(true);
-              setDragTop(null);
             });
         } else {
           dragWindowExpandedRef.current = false;
@@ -459,6 +512,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
         }, 240);
       }}
       onDoubleClick={() => {
+        fallOrLandingRef.current = false;
         if (clickTimerRef.current !== null) {
           window.clearTimeout(clickTimerRef.current);
           clickTimerRef.current = null;

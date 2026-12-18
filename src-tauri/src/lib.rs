@@ -123,29 +123,12 @@ fn set_overlay_buddy_hit_rect(
         } else {
             state.buddies.remove(&buddy_id);
         }
-        apply_overlay_region(hwnd, state)?;
+        if !state.capture_pointer {
+            apply_overlay_region(hwnd, state)?;
+        }
     }
     #[cfg(not(windows))]
     let _ = (app, buddy_id, x, y, width, height);
-    Ok(())
-}
-
-#[tauri::command]
-fn set_overlay_drag_capture(app: AppHandle, capturing: bool) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let window = app
-            .get_webview_window("overlay")
-            .ok_or("Overlay window tidak ditemukan")?;
-        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-        let mut states = overlay_hit_states()
-            .lock()
-            .map_err(|_| "Overlay hit-test state terkunci".to_string())?;
-        let state = states.entry(hwnd.0 as isize).or_default();
-        state.capture_pointer = capturing;
-    }
-    #[cfg(not(windows))]
-    let _ = (app, capturing);
     Ok(())
 }
 
@@ -178,11 +161,11 @@ fn set_overlay_dragging(app: AppHandle, dragging: bool, gap: i32) -> Result<(), 
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             set_overlay_gap,
             set_overlay_dragging,
-            set_overlay_buddy_hit_rect,
-            set_overlay_drag_capture
+            set_overlay_buddy_hit_rect
         ])
         .setup(|app| {
             let decoder =

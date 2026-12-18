@@ -10,7 +10,8 @@ import {
   type BehaviorMode,
 } from "./types";
 import { exportBuddy, importBuddy } from "./zipService";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import deskbuddyWordmark from "./assets/deskbuddy-wordmark.png";
 
 type Draft = { frames: string[]; names: string[]; frameDurations?: number[] };
@@ -108,7 +109,7 @@ export default function App() {
         </div>
         <div className="actions">
           <button className="primary" onClick={() => setEditing(empty)}>
-            ＋ New Buddy
+            New Buddy
           </button>
           <button onClick={() => fileInput.current?.click()}>
             ⇩ Import ZIP
@@ -154,15 +155,35 @@ export default function App() {
             />
           ))}
         </div>
-        <div className="hint">
-          <span>✦</span>
-          <p>
-            <strong>Tip</strong>
-            <br />
-            Klik card Buddy untuk mengedit.
-          </p>
-        </div>
       </section>
+      <footer className="app-footer">
+        <a
+          className="footer-cta footer-cta-shop"
+          href="https://pixbob.itch.io"
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => {
+            if (!isTauri()) return;
+            event.preventDefault();
+            void openUrl("https://pixbob.itch.io").catch(console.error);
+          }}
+        >
+          Buddy Shop
+        </a>
+        <a
+          className="footer-cta footer-cta-custom"
+          href="https://vgen.co/bibbob"
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => {
+            if (!isTauri()) return;
+            event.preventDefault();
+            void openUrl("https://vgen.co/bibbob").catch(console.error);
+          }}
+        >
+          Custom Buddy
+        </a>
+      </footer>
       {notice && <div className="notice">{notice}</div>}
       {editing && (
         <BuddyModal
