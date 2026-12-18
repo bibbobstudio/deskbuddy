@@ -497,7 +497,6 @@ function BuddyModal({
           <button
             type="button"
             className="add-frame-tile"
-            onClick={() => input.current?.click()}
           >
             <span>＋</span>
             <strong>Add Frame</strong>

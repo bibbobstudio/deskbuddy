@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { BuddyOverlay } from "./components/BuddyOverlay";
 import { loadBuddies } from "./storage";
@@ -25,7 +25,7 @@ export default function OverlayApp() {
     document.body.classList.add("overlay-window");
     const positionOverlay = async () => {
       const window = getCurrentWindow();
-      const monitor = await window.currentMonitor();
+      const monitor = await currentMonitor();
       if (!monitor) return;
       await window.setSize(
         new PhysicalSize(monitor.size.width, monitor.size.height),

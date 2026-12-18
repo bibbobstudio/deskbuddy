@@ -4,7 +4,7 @@ export type AnimationData = { frames: string[]; frameDurations?: number[] };
 export type AnimationCategories = Record<
   AnimationCategory,
   Record<string, AnimationData>
-> & { [key: string]: any };
+>;
 export interface Buddy {
   id: string;
   name: string;
