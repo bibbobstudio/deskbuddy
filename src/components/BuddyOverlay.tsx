@@ -56,6 +56,9 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
   const directionRef = useRef<1 | -1>(1);
   const behaviorStep = useRef(0);
   const draggingRef = useRef(false);
+  const sleepingRef = useRef(false);
+  const lastInteractionRef = useRef(performance.now());
+  const sleepStartedRef = useRef(0);
   const fallOrLandingRef = useRef(false);
   const draggedRef = useRef(false);
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -196,7 +199,9 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
   useEffect(() => {
     const available = (group: "standby" | "move") =>
       Object.entries(buddy.animations[group])
-        .filter(([, data]) => data.frames.length)
+        .filter(([name, data]) =>
+          data.frames.length && !(group === "standby" && name === "sleep"),
+        )
         .map(([name]) => name);
     const pattern: ("standby" | "move")[] =
       buddy.behaviorMode === "calm"
@@ -205,7 +210,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
           ? ["move", "move", "standby"]
           : ["standby", "move"];
     const timer = window.setInterval(() => {
-      if (draggingRef.current || fallOrLandingRef.current) return;
+      if (draggingRef.current || fallOrLandingRef.current || sleepingRef.current) return;
       const preferred = pattern[behaviorStep.current % pattern.length];
       behaviorStep.current += 1;
       let selectedCategory: "standby" | "move" = preferred;
@@ -224,20 +229,58 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
   }, [buddy.id, buddy.behaviorMode]);
 
   useEffect(() => {
+    const sleepDuration =
+      buddy.behaviorMode === "calm"
+        ? 10 * 60 * 1000
+        : buddy.behaviorMode === "hyperactive"
+          ? 3 * 60 * 1000
+          : 5 * 60 * 1000;
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      if (sleepingRef.current) {
+        if (now - sleepStartedRef.current >= sleepDuration) {
+          sleepingRef.current = false;
+          lastInteractionRef.current = now;
+          setCategory("standby");
+          setAction("idling");
+        }
+        return;
+      }
+      if (
+        !buddy.animations.standby.sleep?.frames.length ||
+        draggingRef.current ||
+        fallOrLandingRef.current ||
+        now - lastInteractionRef.current < 5 * 60 * 1000
+      ) {
+        return;
+      }
+      sleepingRef.current = true;
+      sleepStartedRef.current = now;
+      setCategory("standby");
+      setAction("sleep");
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [buddy.id, buddy.behaviorMode, buddy.animations.standby.sleep?.frames.length]);
+
+  useEffect(() => {
     const movementDuration =
       animation.frameDurations?.[frameRef.current] ??
       1000 / Math.max(1, buddy.fps);
     const timer = window.setInterval(() => {
       if (draggingRef.current) return;
       if (!isMovingAnimation) return;
-      const next = positionRef.current + directionRef.current * 0.8;
-      if (next >= 88 || next <= 4) {
-        directionRef.current = directionRef.current === 1 ? -1 : 1;
+      let next = positionRef.current + directionRef.current * 0.8;
+      if (next >= 96) {
+        next = 96;
+        directionRef.current = -1;
+        setDirection(-1);
+      } else if (next <= 4) {
+        next = 4;
+        directionRef.current = 1;
         setDirection(directionRef.current);
-      } else {
-        positionRef.current = next;
-        setPosition(next);
       }
+      positionRef.current = next;
+      setPosition(next);
     }, movementDuration);
     return () => window.clearInterval(timer);
   }, [action, category, isMovingAnimation]);
@@ -293,6 +336,14 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
     const floor = Math.max(0, overlay.height - gap / scaleFactorRef.current - 71);
     setDragTop(Math.max(0, Math.min(floor, clientY - overlay.top - 14)));
   };
+  const noteInteraction = () => {
+    lastInteractionRef.current = performance.now();
+    if (sleepingRef.current) {
+      sleepingRef.current = false;
+      setCategory("standby");
+      setAction("idling");
+    }
+  };
   const recordPointerSample = (x: number, y: number) => {
     const time = performance.now();
     const samples = pointerSamplesRef.current;
@@ -319,6 +370,7 @@ function BuddyActor({ buddy, shadowEnabled, shadowOpacity, taskbarGap }: BuddyAc
       ref={actorRef}
       className="buddy-actor"
       onPointerDown={(event) => {
+        noteInteraction();
         draggingRef.current = true;
         draggedRef.current = false;
         pointerStartRef.current = { x: event.clientX, y: event.clientY };
