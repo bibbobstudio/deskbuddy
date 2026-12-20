@@ -12,6 +12,11 @@ import {
 import { exportBuddy, importBuddy } from "./zipService";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
+import {
+  disable as disableAutostart,
+  enable as enableAutostart,
+  isEnabled as isAutostartEnabled,
+} from "@tauri-apps/plugin-autostart";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import deskbuddyWordmark from "./assets/deskbuddy-wordmark.png";
 
@@ -48,6 +53,22 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => saveBuddies(buddies), [buddies]);
+  useEffect(() => {
+    const configuredKey = "pixbob-autostart-configured";
+    if (!isTauri() || localStorage.getItem(configuredKey) === "true") return;
+    let active = true;
+    void (async () => {
+      try {
+        if (!(await isAutostartEnabled())) await enableAutostart();
+        if (active) localStorage.setItem(configuredKey, "true");
+      } catch (error) {
+        console.error("Could not enable launch at startup", error);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     if (!notice) return;
     const timeout = window.setTimeout(() => setNotice(""), 3000);
@@ -116,6 +137,20 @@ export default function App() {
   return (
     <main
       className="app-shell"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        const target = event.target as HTMLElement;
+        if (target.closest(".animation-slot, .frame-editor-modal")) return;
+        const archive = Array.from(event.dataTransfer.files).find((file) =>
+          file.name.toLowerCase().endsWith(".zip"),
+        );
+        if (archive) void upload(archive);
+        else setNotice("Drop PNG files onto an animation slot, or drop a Buddy ZIP to import it.");
+      }}
       onClickCapture={(e) => {
         if ((e.target as HTMLElement).closest(".icon-button")) {
           e.stopPropagation();
@@ -145,6 +180,18 @@ export default function App() {
             accept=".zip"
             onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
           />
+          <button
+            type="button"
+            className="shop-link-button"
+            aria-label="Buddy Shop"
+            title="Buddy Shop"
+            onClick={() => {
+              if (isTauri()) void openUrl("https://pixbob.itch.io").catch(console.error);
+              else window.open("https://pixbob.itch.io", "_blank", "noopener,noreferrer");
+            }}
+          >
+            J
+          </button>
           <button className="icon-button" aria-label="Settings">
             G
           </button>
@@ -182,19 +229,6 @@ export default function App() {
         </div>
       </section>
       <footer className="app-footer">
-        <a
-          className="footer-cta footer-cta-shop"
-          href="https://pixbob.itch.io"
-          target="_blank"
-          rel="noreferrer"
-          onClick={(event) => {
-            if (!isTauri()) return;
-            event.preventDefault();
-            void openUrl("https://pixbob.itch.io").catch(console.error);
-          }}
-        >
-          Buddy Shop
-        </a>
         <a
           className="footer-cta footer-cta-custom"
           href="https://vgen.co/bibbob"
@@ -718,6 +752,11 @@ function FrameEditorModal({
     <div className="modal-backdrop frame-editor-backdrop">
       <form
         className="modal frame-editor-modal"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          void add(event.dataTransfer.files);
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           onSave({ frames, names, frameDurations: durations });
@@ -854,11 +893,27 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     const stored = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
     return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 60;
   });
+  const [launchAtStartup, setLaunchAtStartup] = useState(true);
+  useEffect(() => {
+    if (!isTauri()) return;
+    void isAutostartEnabled()
+      .then(setLaunchAtStartup)
+      .catch((error) => console.error("Could not read launch at startup setting", error));
+  }, []);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     localStorage.setItem("pixbob-overlay-gap", String(gap));
     localStorage.setItem("pixbob-overlay-shadow", String(shadowEnabled));
     localStorage.setItem("pixbob-overlay-shadow-opacity", String(shadowOpacity));
+    if (isTauri()) {
+      try {
+        if (launchAtStartup) await enableAutostart();
+        else await disableAutostart();
+        localStorage.setItem("pixbob-autostart-configured", "true");
+      } catch (error) {
+        console.error("Could not update launch at startup setting", error);
+      }
+    }
     try {
       await invoke("set_overlay_gap", { gap });
     } catch {
@@ -911,6 +966,18 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             <strong>{shadowOpacity}%</strong>
           </label>
         )}
+        <label className="settings-row startup-row">
+          <span>Launch at startup</span>
+          <span className="switch-control">
+            <input
+              type="checkbox"
+              checked={launchAtStartup}
+              onChange={(event) => setLaunchAtStartup(event.target.checked)}
+            />
+            <span className="switch-track" aria-hidden="true" />
+            <span className="switch-state">{launchAtStartup ? "On" : "Off"}</span>
+          </span>
+        </label>
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
             Cancel

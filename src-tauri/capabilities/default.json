@@ -8,6 +8,7 @@
     "core:window:allow-current-monitor",
     "core:window:allow-set-position",
     "dialog:allow-save",
+    "autostart:default",
     {
       "identifier": "opener:allow-open-url",
       "allow": [
