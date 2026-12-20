@@ -1,5 +1,7 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
 #[cfg(windows)]
 use std::collections::HashMap;
@@ -174,6 +176,14 @@ pub fn run() {
             set_overlay_buddy_hit_rect,
             write_export_file
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
             let decoder =
                 png::Decoder::new(std::io::Cursor::new(include_bytes!("../icons/icon.png")));
@@ -198,6 +208,55 @@ pub fn run() {
                 info.width,
                 info.height,
             );
+            let open_item = MenuItem::with_id(
+                app,
+                "open",
+                "Open DeskBuddy",
+                true,
+                None::<&str>,
+            )?;
+            let quit_item = MenuItem::with_id(
+                app,
+                "quit",
+                "Quit DeskBuddy",
+                true,
+                None::<&str>,
+            )?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let tray = TrayIconBuilder::new()
+                .icon(icon.clone())
+                .tooltip("PixBob DeskBuddy")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.unminimize();
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
+                        if let Some(window) = tray.app_handle().get_webview_window("main") {
+                            let _ = window.unminimize();
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+            app.manage(tray);
             if let Some(window) = app.get_webview_window("main") {
                 window.set_icon(icon)?;
             }
