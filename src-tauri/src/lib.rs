@@ -1,7 +1,9 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
+
+mod native_overlay;
 
 #[cfg(windows)]
 use std::collections::HashMap;
@@ -178,7 +180,9 @@ pub fn run() {
             set_overlay_gap,
             set_overlay_dragging,
             set_overlay_buddy_hit_rect,
-            write_export_file
+            write_export_file,
+            native_overlay::sync_native_buddies,
+            native_overlay::set_native_overlay_settings
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" {
@@ -189,6 +193,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            app.manage(native_overlay::NativeOverlayManager::default());
             let decoder =
                 png::Decoder::new(std::io::Cursor::new(include_bytes!("../icons/icon.png")));
             let mut reader = decoder.read_info()?;
@@ -212,20 +217,8 @@ pub fn run() {
                 info.width,
                 info.height,
             );
-            let open_item = MenuItem::with_id(
-                app,
-                "open",
-                "Open DeskBuddy",
-                true,
-                None::<&str>,
-            )?;
-            let quit_item = MenuItem::with_id(
-                app,
-                "quit",
-                "Quit DeskBuddy",
-                true,
-                None::<&str>,
-            )?;
+            let open_item = MenuItem::with_id(app, "open", "Open DeskBuddy", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit DeskBuddy", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
             let tray = TrayIconBuilder::new()
                 .icon(icon.clone())
@@ -263,28 +256,6 @@ pub fn run() {
             app.manage(tray);
             if let Some(window) = app.get_webview_window("main") {
                 window.set_icon(icon)?;
-            }
-            if let Some(window) = app.get_webview_window("overlay") {
-                window.set_background_color(Some(tauri::utils::config::Color(0, 0, 0, 0)))?;
-                if let Some(monitor) = window.current_monitor()? {
-                    let size = monitor.size();
-                    let monitor_position = monitor.position();
-                    let x = monitor_position.x;
-                    let y = monitor_position.y;
-                    window.set_size(PhysicalSize::new(size.width, size.height))?;
-                    window.set_position(PhysicalPosition::new(x, y))?;
-                    #[cfg(windows)]
-                    {
-                        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-                        let mut states = overlay_hit_states().lock().map_err(|_| {
-                            std::io::Error::other("Overlay hit-test state terkunci")
-                        })?;
-                        let state = states.entry(hwnd.0 as isize).or_default();
-                        apply_overlay_region(hwnd, state).map_err(std::io::Error::other)?;
-                    }
-                    // Region native hanya mencakup buddy; area kosong meneruskan klik ke aplikasi di belakang.
-                    window.set_ignore_cursor_events(false)?;
-                }
             }
             Ok(())
         })

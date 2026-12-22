@@ -1,0 +1,135 @@
+{
+  "id": "1797850751498",
+  "name": "Cat Buddy",
+  "fps": 4,
+  "animations": {
+    "standby": {
+      "idling": {
+        "frames": [
+          "animations/standby/idling/frame_1.png",
+          "animations/standby/idling/frame_2.png",
+          "animations/standby/idling/frame_3.png",
+          "animations/standby/idling/frame_4.png"
+        ]
+      },
+      "waving": {
+        "frames": [
+          "animations/standby/waving/frame_1.png",
+          "animations/standby/waving/frame_2.png",
+          "animations/standby/waving/frame_3.png",
+          "animations/standby/waving/frame_4.png"
+        ]
+      },
+      "sleep": {
+        "frames": [
+          "animations/standby/sleep/frame_1.png",
+          "animations/standby/sleep/frame_2.png",
+          "animations/standby/sleep/frame_3.png",
+          "animations/standby/sleep/frame_4.png"
+        ]
+      },
+      "optional_1": {
+        "frames": [
+          "animations/standby/optional_1/frame_1.png",
+          "animations/standby/optional_1/frame_2.png",
+          "animations/standby/optional_1/frame_3.png",
+          "animations/standby/optional_1/frame_4.png"
+        ]
+      },
+      "optional_2": {
+        "frames": [
+          "animations/standby/optional_2/frame_1.png",
+          "animations/standby/optional_2/frame_2.png",
+          "animations/standby/optional_2/frame_3.png",
+          "animations/standby/optional_2/frame_4.png"
+        ]
+      },
+      "optional_3": {
+        "frames": []
+      }
+    },
+    "move": {
+      "walk": {
+        "frames": [
+          "animations/move/walk/frame_1.png",
+          "animations/move/walk/frame_2.png",
+          "animations/move/walk/frame_3.png",
+          "animations/move/walk/frame_4.png"
+        ]
+      },
+      "run": {
+        "frames": [
+          "animations/move/run/frame_1.png",
+          "animations/move/run/frame_2.png",
+          "animations/move/run/frame_3.png",
+          "animations/move/run/frame_4.png"
+        ]
+      },
+      "jump": {
+        "frames": []
+      },
+      "optional_1": {
+        "frames": []
+      },
+      "optional_2": {
+        "frames": []
+      },
+      "optional_3": {
+        "frames": []
+      }
+    },
+    "interact": {
+      "click": {
+        "frames": [
+          "animations/interact/click/frame_1.png",
+          "animations/interact/click/frame_2.png",
+          "animations/interact/click/frame_3.png",
+          "animations/interact/click/frame_4.png"
+        ]
+      },
+      "double_click": {
+        "frames": [
+          "animations/interact/double_click/frame_1.png",
+          "animations/interact/double_click/frame_2.png",
+          "animations/interact/double_click/frame_3.png",
+          "animations/interact/double_click/frame_4.png"
+        ]
+      },
+      "drag": {
+        "frames": [
+          "animations/interact/drag/frame_1.png",
+          "animations/interact/drag/frame_2.png",
+          "animations/interact/drag/frame_3.png",
+          "animations/interact/drag/frame_4.png"
+        ]
+      },
+      "fall": {
+        "frames": [
+          "animations/interact/fall/frame_1.png",
+          "animations/interact/fall/frame_2.png",
+          "animations/interact/fall/frame_3.png",
+          "animations/interact/fall/frame_4.png"
+        ]
+      },
+      "landing": {
+        "frames": [
+          "animations/interact/landing/frame_1.png",
+          "animations/interact/landing/frame_2.png",
+          "animations/interact/landing/frame_3.png",
+          "animations/interact/landing/frame_4.png"
+        ]
+      },
+      "throw": {
+        "frames": [
+          "animations/interact/throw/frame_1.png",
+          "animations/interact/throw/frame_2.png",
+          "animations/interact/throw/frame_3.png",
+          "animations/interact/throw/frame_4.png"
+        ]
+      },
+      "dizzy": {
+        "frames": []
+      }
+    }
+  }
+}

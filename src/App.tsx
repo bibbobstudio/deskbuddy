@@ -52,7 +52,18 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
-  useEffect(() => saveBuddies(buddies), [buddies]);
+  useEffect(() => {
+    saveBuddies(buddies);
+    const taskbarGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 48);
+    const shadowEnabled = localStorage.getItem("pixbob-overlay-shadow") !== "false";
+    const shadowOpacity = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
+    void invoke("sync_native_buddies", {
+      buddies,
+      taskbarGap: Number.isFinite(taskbarGap) ? Math.max(0, Math.min(300, taskbarGap)) : 48,
+      shadowEnabled,
+      shadowOpacity: Number.isFinite(shadowOpacity) ? Math.max(0, Math.min(100, shadowOpacity)) : 60,
+    }).catch(() => undefined);
+  }, [buddies]);
   useEffect(() => {
     const configuredKey = "pixbob-autostart-configured";
     if (!isTauri() || localStorage.getItem(configuredKey) === "true") return;
@@ -76,10 +87,12 @@ export default function App() {
   }, [notice]);
   useEffect(() => {
     const storedGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 48);
-    void invoke("set_overlay_gap", {
-      gap: Number.isFinite(storedGap)
-        ? Math.max(0, Math.min(300, storedGap))
-        : 48,
+    const shadowEnabled = localStorage.getItem("pixbob-overlay-shadow") !== "false";
+    const storedOpacity = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
+    void invoke("set_native_overlay_settings", {
+      taskbarGap: Number.isFinite(storedGap) ? Math.max(0, Math.min(300, storedGap)) : 48,
+      shadowEnabled,
+      shadowOpacity: Number.isFinite(storedOpacity) ? Math.max(0, Math.min(100, storedOpacity)) : 60,
     }).catch(() => {
       // Browser preview does not expose the native Tauri command.
     });
@@ -915,7 +928,11 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
       }
     }
     try {
-      await invoke("set_overlay_gap", { gap });
+      await invoke("set_native_overlay_settings", {
+        taskbarGap: gap,
+        shadowEnabled,
+        shadowOpacity,
+      });
     } catch {
       // Browser preview does not expose the native Tauri command.
     }
