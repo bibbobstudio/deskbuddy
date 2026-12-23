@@ -2429,7 +2429,7 @@ dependencies = [
 
 [[package]]
 name = "pixbob_deskbuddy"
-version = "0.1.3"
+version = "1.0.0"
 dependencies = [
  "base64 0.23.1",
  "png",

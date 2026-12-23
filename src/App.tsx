@@ -54,12 +54,18 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     saveBuddies(buddies);
-    const taskbarGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 48);
+    const taskbarGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 0);
+    const gravity = Number(localStorage.getItem("pixbob-overlay-gravity") ?? 550);
+    const buddySize = Number(localStorage.getItem("pixbob-overlay-buddy-size") ?? 64);
+    const limitThrowHeight = localStorage.getItem("pixbob-overlay-limit-throw-height") !== "false";
     const shadowEnabled = localStorage.getItem("pixbob-overlay-shadow") !== "false";
     const shadowOpacity = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
     void invoke("sync_native_buddies", {
       buddies,
-      taskbarGap: Number.isFinite(taskbarGap) ? Math.max(0, Math.min(300, taskbarGap)) : 48,
+      taskbarGap: Number.isFinite(taskbarGap) ? Math.max(0, Math.min(300, taskbarGap)) : 0,
+      gravity: Number.isFinite(gravity) ? Math.max(150, Math.min(1200, gravity)) : 550,
+      buddySize: Number.isFinite(buddySize) ? Math.max(32, Math.min(128, buddySize)) : 64,
+      limitThrowHeight,
       shadowEnabled,
       shadowOpacity: Number.isFinite(shadowOpacity) ? Math.max(0, Math.min(100, shadowOpacity)) : 60,
     }).catch(() => undefined);
@@ -86,11 +92,17 @@ export default function App() {
     return () => window.clearTimeout(timeout);
   }, [notice]);
   useEffect(() => {
-    const storedGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 48);
+    const storedGap = Number(localStorage.getItem("pixbob-overlay-gap") ?? 0);
+    const gravity = Number(localStorage.getItem("pixbob-overlay-gravity") ?? 550);
+    const buddySize = Number(localStorage.getItem("pixbob-overlay-buddy-size") ?? 64);
+    const limitThrowHeight = localStorage.getItem("pixbob-overlay-limit-throw-height") !== "false";
     const shadowEnabled = localStorage.getItem("pixbob-overlay-shadow") !== "false";
     const storedOpacity = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
     void invoke("set_native_overlay_settings", {
-      taskbarGap: Number.isFinite(storedGap) ? Math.max(0, Math.min(300, storedGap)) : 48,
+      taskbarGap: Number.isFinite(storedGap) ? Math.max(0, Math.min(300, storedGap)) : 0,
+      gravity: Number.isFinite(gravity) ? Math.max(150, Math.min(1200, gravity)) : 550,
+      buddySize: Number.isFinite(buddySize) ? Math.max(32, Math.min(128, buddySize)) : 64,
+      limitThrowHeight,
       shadowEnabled,
       shadowOpacity: Number.isFinite(storedOpacity) ? Math.max(0, Math.min(100, storedOpacity)) : 60,
     }).catch(() => {
@@ -897,7 +909,18 @@ function FrameEditorModal({
 
 function SettingsModal({ onClose }: { onClose: () => void }) {
   const [gap, setGap] = useState(
-    Number(localStorage.getItem("pixbob-overlay-gap") ?? 48),
+    Number(localStorage.getItem("pixbob-overlay-gap") ?? 0),
+  );
+  const [gravity, setGravity] = useState(() => {
+    const stored = Number(localStorage.getItem("pixbob-overlay-gravity") ?? 550);
+    return Number.isFinite(stored) ? Math.max(150, Math.min(1200, stored)) : 550;
+  });
+  const [buddySize, setBuddySize] = useState(() => {
+    const stored = Number(localStorage.getItem("pixbob-overlay-buddy-size") ?? 64);
+    return Number.isFinite(stored) ? Math.max(32, Math.min(128, stored)) : 64;
+  });
+  const [limitThrowHeight, setLimitThrowHeight] = useState(
+    () => localStorage.getItem("pixbob-overlay-limit-throw-height") !== "false",
   );
   const [shadowEnabled, setShadowEnabled] = useState(
     () => localStorage.getItem("pixbob-overlay-shadow") !== "false",
@@ -916,6 +939,9 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const save = async (e: FormEvent) => {
     e.preventDefault();
     localStorage.setItem("pixbob-overlay-gap", String(gap));
+    localStorage.setItem("pixbob-overlay-gravity", String(gravity));
+    localStorage.setItem("pixbob-overlay-buddy-size", String(buddySize));
+    localStorage.setItem("pixbob-overlay-limit-throw-height", String(limitThrowHeight));
     localStorage.setItem("pixbob-overlay-shadow", String(shadowEnabled));
     localStorage.setItem("pixbob-overlay-shadow-opacity", String(shadowOpacity));
     if (isTauri()) {
@@ -930,6 +956,9 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     try {
       await invoke("set_native_overlay_settings", {
         taskbarGap: gap,
+        gravity,
+        buddySize,
+        limitThrowHeight,
         shadowEnabled,
         shadowOpacity,
       });
@@ -956,6 +985,42 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             value={gap}
             onChange={(e) => setGap(Number(e.target.value))}
           />
+        </label>
+        <label className="shadow-opacity-setting">
+          <span>Buddy size</span>
+          <input
+            type="range"
+            min="32"
+            max="128"
+            step="4"
+            value={buddySize}
+            onChange={(event) => setBuddySize(Number(event.target.value))}
+          />
+          <strong>{buddySize} px</strong>
+        </label>
+        <label className="shadow-opacity-setting">
+          <span>Fall gravity</span>
+          <input
+            type="range"
+            min="150"
+            max="1200"
+            step="25"
+            value={gravity}
+            onChange={(event) => setGravity(Number(event.target.value))}
+          />
+          <strong>{gravity}</strong>
+        </label>
+        <label className="settings-row buddy-shadow-row">
+          <span>Limit throw to screen</span>
+          <span className="switch-control">
+            <input
+              type="checkbox"
+              checked={limitThrowHeight}
+              onChange={(event) => setLimitThrowHeight(event.target.checked)}
+            />
+            <span className="switch-track" aria-hidden="true" />
+            <span className="switch-state">{limitThrowHeight ? "On" : "Off"}</span>
+          </span>
         </label>
         <label className="settings-row buddy-shadow-row">
           <span>Buddy Shadow</span>

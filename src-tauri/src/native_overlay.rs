@@ -9,6 +9,9 @@ use tauri::State;
 #[derive(Clone, Default)]
 pub struct OverlaySettings {
     pub taskbar_gap: i32,
+    pub gravity: f32,
+    pub buddy_size: i32,
+    pub limit_throw_height: bool,
     pub shadow_enabled: bool,
     pub shadow_opacity: u8,
 }
@@ -29,11 +32,17 @@ pub fn sync_native_buddies(
     state: State<'_, NativeOverlayManager>,
     buddies: Vec<Value>,
     taskbar_gap: i32,
+    gravity: f32,
+    buddy_size: i32,
+    limit_throw_height: bool,
     shadow_enabled: bool,
     shadow_opacity: u8,
 ) -> Result<(), String> {
     let settings = OverlaySettings {
         taskbar_gap: taskbar_gap.clamp(0, 300),
+        gravity: gravity.clamp(150.0, 1200.0),
+        buddy_size: buddy_size.clamp(32, 128),
+        limit_throw_height,
         shadow_enabled,
         shadow_opacity: shadow_opacity.min(100),
     };
@@ -93,11 +102,17 @@ pub fn sync_native_buddies(
 pub fn set_native_overlay_settings(
     state: State<'_, NativeOverlayManager>,
     taskbar_gap: i32,
+    gravity: f32,
+    buddy_size: i32,
+    limit_throw_height: bool,
     shadow_enabled: bool,
     shadow_opacity: u8,
 ) -> Result<(), String> {
     let settings = OverlaySettings {
         taskbar_gap: taskbar_gap.clamp(0, 300),
+        gravity: gravity.clamp(150.0, 1200.0),
+        buddy_size: buddy_size.clamp(32, 128),
+        limit_throw_height,
         shadow_enabled,
         shadow_opacity: shadow_opacity.min(100),
     };
@@ -153,9 +168,7 @@ mod runtime {
         },
     };
 
-    const SIZE_PX: i32 = 64;
     const TICK_MS: u32 = 16;
-    const GRAVITY: f32 = 550.0;
     const DRAG_THRESHOLD: i32 = 5;
     const THROW_LIFT: f32 = 350.0;
     const WHEEL_THRESHOLD: i32 = 360;
@@ -170,6 +183,7 @@ mod runtime {
     #[derive(Clone, Copy, PartialEq)]
     enum Mode {
         Idle,
+        Greeting,
         Wave,
         Sleep,
         OptionalStandby,
@@ -219,6 +233,8 @@ mod runtime {
         last_interaction: Instant,
         sleeping: Option<Instant>,
         floor: f32,
+        screen_top: f32,
+        size_px: i32,
         settings: OverlaySettings,
         dc: isize,
         bitmap: isize,
@@ -391,12 +407,13 @@ mod runtime {
             return;
         }
         let f = &list[s.frame.min(list.len() - 1)];
-        let w = SIZE_PX as usize;
-        let h = SIZE_PX as usize;
+        let w = s.size_px as usize;
+        let h = s.size_px as usize;
         let dst = std::slice::from_raw_parts_mut(s.dib as *mut u8, w * h * 4);
         dst.fill(0);
         let fit =
-            (SIZE_PX as f32 / f.width.max(1) as f32).min(SIZE_PX as f32 / f.height.max(1) as f32);
+            (s.size_px as f32 / f.width.max(1) as f32)
+                .min(s.size_px as f32 / f.height.max(1) as f32);
         let dw = (f.width as f32 * fit).round() as usize;
         let dh = (f.height as f32 * fit).round() as usize;
         let ox = (w - dw) / 2;
@@ -445,8 +462,8 @@ mod runtime {
             y: s.y.round() as i32,
         };
         let size = SIZE {
-            cx: SIZE_PX,
-            cy: SIZE_PX,
+            cx: s.size_px,
+            cy: s.size_px,
         };
         let src = POINT { x: 0, y: 0 };
         let blend = windows::Win32::Graphics::Gdi::BLENDFUNCTION {
@@ -573,9 +590,10 @@ mod runtime {
         let position_hash = buddy_id.bytes().fold(2166136261u32, |hash, byte| {
             (hash ^ byte as u32).wrapping_mul(16777619)
         });
+        let greeting_wave = frames.contains_key("standby.waving");
         let s = unsafe {
-            let width = SIZE_PX;
-            let height = SIZE_PX;
+            let width = settings.buddy_size.clamp(32, 128);
+            let height = width;
             let mut work = RECT::default();
             let _ = SystemParametersInfoW(
                 SPI_GETWORKAREA,
@@ -631,8 +649,12 @@ mod runtime {
             State {
                 hwnd: hwnd.0 as isize,
                 frames,
-                mode: Mode::Idle,
-                action: "standby.idling".into(),
+                mode: if greeting_wave { Mode::Greeting } else { Mode::Idle },
+                action: if greeting_wave {
+                    "standby.waving".into()
+                } else {
+                    "standby.idling".into()
+                },
                 frame: 0,
                 elapsed: 0.,
                 x: x as f32,
@@ -650,7 +672,7 @@ mod runtime {
                 wheel: 0,
                 wheel_started: now,
                 click_pending: None,
-                repeats: 0,
+                repeats: if greeting_wave { 3 } else { 0 },
                 behavior: bmode,
                 step: 0,
                 rng: 0x1797850751498,
@@ -658,6 +680,8 @@ mod runtime {
                 last_interaction: now,
                 sleeping: None,
                 floor,
+                screen_top: work.top as f32,
+                size_px: width,
                 settings,
                 dc: dc.0 as isize,
                 bitmap: bitmap.0 as isize,
@@ -669,8 +693,8 @@ mod runtime {
         let initial_y = s.y.round() as i32;
         unsafe {
             let hwnd = HWND(s.hwnd as *mut c_void);
-            let width = SIZE_PX;
-            let height = SIZE_PX;
+            let width = s.size_px;
+            let height = width;
             CURRENT_STATE.with(|current| *current.borrow_mut() = Some(s));
             let _ = with_state(|state| draw(state));
             let _ = SetWindowPos(
@@ -689,7 +713,7 @@ mod runtime {
                     Ok(RuntimeMessage::Stop)
                     | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     Ok(RuntimeMessage::Settings(settings)) => {
-                        let _ = with_state(|s| {
+                        let placement = with_state(|s| {
                             let mut work = RECT::default();
                             let _ = SystemParametersInfoW(
                                 SPI_GETWORKAREA,
@@ -699,12 +723,60 @@ mod runtime {
                             );
                             let was_on_floor = (s.y - s.floor).abs() <= 1.0;
                             s.settings = settings;
-                            s.floor = (work.bottom - SIZE_PX - s.settings.taskbar_gap).max(work.top)
+                            let new_size = s.settings.buddy_size.clamp(32, 128);
+                            if new_size != s.size_px {
+                                let info = BITMAPINFO {
+                                    bmiHeader: BITMAPINFOHEADER {
+                                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                                        biWidth: new_size,
+                                        biHeight: -new_size,
+                                        biPlanes: 1,
+                                        biBitCount: 32,
+                                        biCompression: BI_RGB.0,
+                                        ..Default::default()
+                                    },
+                                    ..Default::default()
+                                };
+                                let mut dib = ptr::null_mut();
+                                if let Ok(bitmap) = CreateDIBSection(
+                                    Some(HDC(s.dc as *mut c_void)),
+                                    &info,
+                                    DIB_RGB_COLORS,
+                                    &mut dib,
+                                    None,
+                                    0,
+                                ) {
+                                    let dc = HDC(s.dc as *mut c_void);
+                                    let _ = SelectObject(dc, HGDIOBJ(s.old_bitmap as *mut c_void));
+                                    let _ = DeleteObject(HGDIOBJ(s.bitmap as *mut c_void));
+                                    let _ = SelectObject(dc, HGDIOBJ(bitmap.0));
+                                    s.bitmap = bitmap.0 as isize;
+                                    s.dib = dib as usize;
+                                    s.size_px = new_size;
+                                }
+                            }
+                            s.floor = (work.bottom - s.size_px - s.settings.taskbar_gap).max(work.top)
                                 as f32;
+                            s.screen_top = work.top as f32;
                             if was_on_floor {
                                 s.y = s.floor;
                             }
+                            let max_x = (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32;
+                            s.x = s.x.clamp(0.0, max_x);
+                            (s.hwnd, s.x.round() as i32, s.y.round() as i32, s.size_px)
                         });
+                        if let Some((window, x, y, size)) = placement {
+                            let _ = SetWindowPos(
+                                HWND(window as *mut c_void),
+                                Some(HWND_TOPMOST),
+                                x,
+                                y,
+                                size,
+                                size,
+                                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                            );
+                            let _ = with_state(|s| draw(s));
+                        }
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 }
@@ -752,7 +824,8 @@ mod runtime {
                         && !s.pressed
                         && !matches!(
                             s.mode,
-                            Mode::Throw
+                            Mode::Greeting
+                                | Mode::Throw
                                 | Mode::Fall
                                 | Mode::Landing
                                 | Mode::Click
@@ -764,14 +837,29 @@ mod runtime {
                         behavior(s, now);
                     }
                     if matches!(s.mode, Mode::Throw | Mode::Fall) {
-                        s.vy += GRAVITY * dt;
+                        s.vy += s.settings.gravity * dt;
                         s.y += s.vy * dt;
                         s.x += s.vx * dt;
+                        if s.settings.limit_throw_height && s.vy < 0. && s.y <= s.screen_top {
+                            s.y = s.screen_top;
+                            s.vy = 0.;
+                            if s.mode == Mode::Throw {
+                                choose(s, "interact.fall", Mode::Fall);
+                            }
+                        }
                         if s.mode == Mode::Throw && s.vy >= 0. {
                             choose(s, "interact.fall", Mode::Fall);
                         }
-                        let max = (GetSystemMetrics(SM_CXSCREEN) - SIZE_PX).max(0) as f32;
+                        let max = (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32;
                         s.x = s.x.clamp(0., max);
+                        if s.y < s.floor && s.vy >= 0. && s.floor - s.y <= 42.0 {
+                            let remaining = s.floor - s.y;
+                            s.vy = 0.0;
+                            s.y += remaining * (dt * 12.0).min(1.0);
+                            if s.floor - s.y < 0.5 {
+                                s.y = s.floor;
+                            }
+                        }
                         if s.y >= s.floor {
                             s.y = s.floor;
                             s.vy = 0.;
@@ -780,7 +868,7 @@ mod runtime {
                             s.repeats = 1;
                         }
                     } else if matches!(s.mode, Mode::Walk | Mode::Run | Mode::OptionalMove) {
-                        let max = (GetSystemMetrics(SM_CXSCREEN) - SIZE_PX).max(0) as f32;
+                        let max = (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32;
                         let speed = if s.mode == Mode::Run { 110.0 } else { 55.0 };
                         s.x += speed * s.dir * dt;
                         if s.x >= max {
@@ -801,7 +889,10 @@ mod runtime {
                     if let Some(frame) = list.get(s.frame) {
                         if s.elapsed * 1000. >= frame.duration {
                             s.elapsed = 0.;
-                            if matches!(s.mode, Mode::Click | Mode::DoubleClick | Mode::Landing)
+                            if matches!(
+                                s.mode,
+                                Mode::Greeting | Mode::Click | Mode::DoubleClick | Mode::Landing
+                            )
                                 && s.frame + 1 >= list.len()
                             {
                                 if s.repeats > 1 {
