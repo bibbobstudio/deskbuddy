@@ -932,6 +932,14 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 60;
   });
   const [launchAtStartup, setLaunchAtStartup] = useState(true);
+  const initialOverlaySettings = useRef({
+    taskbarGap: gap,
+    gravity,
+    buddySize,
+    limitThrowHeight,
+    shadowEnabled,
+    shadowOpacity,
+  });
   const showRangeValue = (range: "buddy-size" | "gravity" | "shadow-opacity") => {
     if (rangeValueTimeout.current !== undefined) {
       window.clearTimeout(rangeValueTimeout.current);
@@ -958,6 +966,26 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
       .then(setLaunchAtStartup)
       .catch((error) => console.error("Could not read launch at startup setting", error));
   }, []);
+  useEffect(() => {
+    void invoke("set_native_overlay_settings", {
+      taskbarGap: gap,
+      gravity,
+      buddySize,
+      limitThrowHeight,
+      shadowEnabled,
+      shadowOpacity,
+    }).catch(() => {
+      // Browser preview does not expose the native Tauri command.
+    });
+  }, [gap, gravity, buddySize, limitThrowHeight, shadowEnabled, shadowOpacity]);
+  const cancel = async () => {
+    try {
+      await invoke("set_native_overlay_settings", initialOverlaySettings.current);
+    } catch {
+      // Browser preview does not expose the native Tauri command.
+    }
+    onClose();
+  };
   const save = async (e: FormEvent) => {
     e.preventDefault();
     localStorage.setItem("pixbob-overlay-gap", String(gap));
@@ -994,7 +1022,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
       <form className="modal settings-modal" onSubmit={save}>
         <div className="modal-header">
           <h2>Overlay Settings</h2>
-          <button type="button" onClick={onClose}>
+          <button type="button" onClick={() => void cancel()}>
             ×
           </button>
         </div>
@@ -1142,7 +1170,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
         </section>
         </div>
         <div className="modal-actions">
-          <button type="button" onClick={onClose}>
+          <button type="button" onClick={() => void cancel()}>
             Cancel
           </button>
           <button className="primary">Save Settings</button>
