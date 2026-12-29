@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { loadBuddies, saveBuddies } from "./storage";
 import {
   animationActionLabel,
@@ -908,6 +908,8 @@ function FrameEditorModal({
 }
 
 function SettingsModal({ onClose }: { onClose: () => void }) {
+  const [activeRange, setActiveRange] = useState<"buddy-size" | "gravity" | "shadow-opacity" | null>(null);
+  const rangeValueTimeout = useRef<number | undefined>(undefined);
   const [gap, setGap] = useState(
     Number(localStorage.getItem("pixbob-overlay-gap") ?? 0),
   );
@@ -930,6 +932,26 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     return Number.isFinite(stored) ? Math.max(0, Math.min(100, stored)) : 60;
   });
   const [launchAtStartup, setLaunchAtStartup] = useState(true);
+  const showRangeValue = (range: "buddy-size" | "gravity" | "shadow-opacity") => {
+    if (rangeValueTimeout.current !== undefined) {
+      window.clearTimeout(rangeValueTimeout.current);
+    }
+    setActiveRange(range);
+  };
+  const hideRangeValueSoon = () => {
+    if (rangeValueTimeout.current !== undefined) {
+      window.clearTimeout(rangeValueTimeout.current);
+    }
+    rangeValueTimeout.current = window.setTimeout(() => {
+      setActiveRange(null);
+      rangeValueTimeout.current = undefined;
+    }, 850);
+  };
+  useEffect(() => () => {
+    if (rangeValueTimeout.current !== undefined) {
+      window.clearTimeout(rangeValueTimeout.current);
+    }
+  }, []);
   useEffect(() => {
     if (!isTauri()) return;
     void isAutostartEnabled()
@@ -976,90 +998,149 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             ×
           </button>
         </div>
-        <label className="settings-row">
-          <span>Taskbar gap (px)</span>
-          <input
-            type="number"
-            min="0"
-            max="300"
-            value={gap}
-            onChange={(e) => setGap(Number(e.target.value))}
-          />
-        </label>
-        <label className="shadow-opacity-setting">
-          <span>Buddy size</span>
-          <input
-            type="range"
-            min="32"
-            max="128"
-            step="4"
-            value={buddySize}
-            onChange={(event) => setBuddySize(Number(event.target.value))}
-          />
-          <strong>{buddySize} px</strong>
-        </label>
-        <label className="shadow-opacity-setting">
-          <span>Fall gravity</span>
-          <input
-            type="range"
-            min="150"
-            max="1200"
-            step="25"
-            value={gravity}
-            onChange={(event) => setGravity(Number(event.target.value))}
-          />
-          <strong>{gravity}</strong>
-        </label>
-        <label className="settings-row buddy-shadow-row">
-          <span>Limit throw to screen</span>
-          <span className="switch-control">
+        <div className="settings-modal-body">
+        <section className="settings-group">
+          <h3>Display &amp; Position</h3>
+          <label className="settings-row">
+            <span>Taskbar gap (px)</span>
             <input
-              type="checkbox"
-              checked={limitThrowHeight}
-              onChange={(event) => setLimitThrowHeight(event.target.checked)}
-            />
-            <span className="switch-track" aria-hidden="true" />
-            <span className="switch-state">{limitThrowHeight ? "On" : "Off"}</span>
-          </span>
-        </label>
-        <label className="settings-row buddy-shadow-row">
-          <span>Buddy Shadow</span>
-          <span className="switch-control">
-            <input
-              type="checkbox"
-              checked={shadowEnabled}
-              onChange={(e) => setShadowEnabled(e.target.checked)}
-            />
-            <span className="switch-track" aria-hidden="true" />
-            <span className="switch-state">{shadowEnabled ? "On" : "Off"}</span>
-          </span>
-        </label>
-        {shadowEnabled && (
-          <label className="shadow-opacity-setting">
-            <span>Shadow opacity</span>
-            <input
-              type="range"
+              type="number"
               min="0"
-              max="100"
-              step="5"
-              value={shadowOpacity}
-              onChange={(e) => setShadowOpacity(Number(e.target.value))}
+              max="300"
+              value={gap}
+              onChange={(e) => setGap(Number(e.target.value))}
             />
-            <strong>{shadowOpacity}%</strong>
           </label>
-        )}
-        <label className="settings-row startup-row">
-          <span>Launch at startup</span>
-          <span className="switch-control">
-            <input
-              type="checkbox"
-              checked={launchAtStartup}
-              onChange={(event) => setLaunchAtStartup(event.target.checked)}
-            />
-            <span className="switch-track" aria-hidden="true" />
-            <span className="switch-state">{launchAtStartup ? "On" : "Off"}</span>
-          </span>
-        </label>
+          <label className="shadow-opacity-setting">
+            <span>Buddy size</span>
+            <div className="settings-range-wrap">
+              <input
+                type="range"
+                style={{ "--range-progress": `${((buddySize - 32) / 96) * 100}%` } as CSSProperties}
+                min="32"
+                max="128"
+                step="4"
+                value={buddySize}
+                onPointerDown={() => showRangeValue("buddy-size")}
+                onPointerUp={hideRangeValueSoon}
+                onPointerCancel={hideRangeValueSoon}
+                onKeyDown={() => showRangeValue("buddy-size")}
+                onKeyUp={hideRangeValueSoon}
+                onBlur={hideRangeValueSoon}
+                onChange={(event) => setBuddySize(Number(event.target.value))}
+              />
+              {activeRange === "buddy-size" && (
+                <output
+                  className="range-value-bubble"
+                  style={{ left: `${((buddySize - 32) / 96) * 100}%` }}
+                >
+                  {buddySize} px
+                </output>
+              )}
+            </div>
+          </label>
+          <label className="settings-row buddy-shadow-row">
+            <span>Buddy Shadow</span>
+            <span className="switch-control">
+              <input
+                type="checkbox"
+                checked={shadowEnabled}
+                onChange={(e) => setShadowEnabled(e.target.checked)}
+              />
+              <span className="switch-track" aria-hidden="true" />
+              <span className="switch-state">{shadowEnabled ? "On" : "Off"}</span>
+            </span>
+          </label>
+          {shadowEnabled && (
+            <label className="shadow-opacity-setting">
+              <span>Shadow opacity</span>
+              <div className="settings-range-wrap">
+                <input
+                  type="range"
+                  style={{ "--range-progress": `${shadowOpacity}%` } as CSSProperties}
+                  min="0"
+                  max="100"
+                  step="5"
+                  value={shadowOpacity}
+                  onPointerDown={() => showRangeValue("shadow-opacity")}
+                  onPointerUp={hideRangeValueSoon}
+                  onPointerCancel={hideRangeValueSoon}
+                  onKeyDown={() => showRangeValue("shadow-opacity")}
+                  onKeyUp={hideRangeValueSoon}
+                  onBlur={hideRangeValueSoon}
+                  onChange={(event) => setShadowOpacity(Number(event.target.value))}
+                />
+                {activeRange === "shadow-opacity" && (
+                  <output
+                    className="range-value-bubble"
+                    style={{ left: `${shadowOpacity}%` }}
+                  >
+                    {shadowOpacity}%
+                  </output>
+                )}
+              </div>
+            </label>
+          )}
+        </section>
+        <section className="settings-group">
+          <h3>Movement</h3>
+          <label className="shadow-opacity-setting">
+            <span>Fall gravity</span>
+            <div className="settings-range-wrap">
+              <input
+                type="range"
+                style={{ "--range-progress": `${((gravity - 150) / 1050) * 100}%` } as CSSProperties}
+                min="150"
+                max="1200"
+                step="25"
+                value={gravity}
+                onPointerDown={() => showRangeValue("gravity")}
+                onPointerUp={hideRangeValueSoon}
+                onPointerCancel={hideRangeValueSoon}
+                onKeyDown={() => showRangeValue("gravity")}
+                onKeyUp={hideRangeValueSoon}
+                onBlur={hideRangeValueSoon}
+                onChange={(event) => setGravity(Number(event.target.value))}
+              />
+              {activeRange === "gravity" && (
+                <output
+                  className="range-value-bubble"
+                  style={{ left: `${((gravity - 150) / 1050) * 100}%` }}
+                >
+                  {gravity}
+                </output>
+              )}
+            </div>
+          </label>
+          <label className="settings-row buddy-shadow-row">
+            <span>Top screen limit</span>
+            <span className="switch-control">
+              <input
+                type="checkbox"
+                checked={limitThrowHeight}
+                onChange={(event) => setLimitThrowHeight(event.target.checked)}
+              />
+              <span className="switch-track" aria-hidden="true" />
+              <span className="switch-state">{limitThrowHeight ? "On" : "Off"}</span>
+            </span>
+          </label>
+        </section>
+        <section className="settings-group">
+          <h3>Application</h3>
+          <label className="settings-row">
+            <span>Launch at startup</span>
+            <span className="switch-control">
+              <input
+                type="checkbox"
+                checked={launchAtStartup}
+                onChange={(event) => setLaunchAtStartup(event.target.checked)}
+              />
+              <span className="switch-track" aria-hidden="true" />
+              <span className="switch-state">{launchAtStartup ? "On" : "Off"}</span>
+            </span>
+          </label>
+        </section>
+        </div>
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
             Cancel

@@ -500,12 +500,16 @@ mod runtime {
                 WM_LBUTTONDOWN => {
                     let mut p = POINT::default();
                     let _ = GetCursorPos(&mut p);
+                    let now = Instant::now();
+                    if s.sleeping.take().is_some() {
+                        choose(s, "standby.idling", Mode::Idle);
+                    }
                     s.pressed = true;
                     s.dragged = false;
-                    s.started = Instant::now();
+                    s.started = now;
                     s.last_cursor = (p.x, p.y);
                     s.last_sample = s.started;
-                    s.last_interaction = s.started;
+                    s.last_interaction = now;
                     LRESULT(0)
                 }
                 WM_LBUTTONDBLCLK => {
@@ -552,6 +556,7 @@ mod runtime {
                     s.wheel += ((wp.0 >> 16) as u16 as i16 as i32).abs();
                     if s.wheel >= WHEEL_THRESHOLD && s.frames.contains_key("standby.sleep") {
                         s.sleeping = Some(now);
+                        s.last_interaction = now;
                         choose(s, "standby.sleep", Mode::Sleep);
                         s.wheel = 0;
                     }
@@ -800,7 +805,7 @@ mod runtime {
                             choose(s, "interact.click", Mode::Click);
                         }
                     }
-                    if s.sleeping.is_some_and(|t| {
+                    if s.mode == Mode::Sleep && s.sleeping.is_some_and(|t| {
                         now.duration_since(t)
                             >= Duration::from_secs(match s.behavior {
                                 Behavior::Calm => 600,
@@ -809,6 +814,8 @@ mod runtime {
                             })
                     }) {
                         s.sleeping = None;
+                        s.last_interaction = now;
+                        s.next_action = now + Duration::from_millis(4500);
                         choose(s, "standby.idling", Mode::Idle);
                     }
                     if s.sleeping.is_none()
@@ -818,6 +825,7 @@ mod runtime {
                         && now.duration_since(s.last_interaction) >= Duration::from_secs(300)
                     {
                         s.sleeping = Some(now);
+                        s.last_interaction = now;
                         choose(s, "standby.sleep", Mode::Sleep);
                     }
                     if s.sleeping.is_none()
