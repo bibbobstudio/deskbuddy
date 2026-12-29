@@ -12,6 +12,7 @@ pub struct OverlaySettings {
     pub gravity: f32,
     pub buddy_size: i32,
     pub limit_throw_height: bool,
+    pub land_on_windows: bool,
     pub shadow_enabled: bool,
     pub shadow_opacity: u8,
 }
@@ -35,6 +36,7 @@ pub fn sync_native_buddies(
     gravity: f32,
     buddy_size: i32,
     limit_throw_height: bool,
+    land_on_windows: bool,
     shadow_enabled: bool,
     shadow_opacity: u8,
 ) -> Result<(), String> {
@@ -43,6 +45,7 @@ pub fn sync_native_buddies(
         gravity: gravity.clamp(150.0, 1200.0),
         buddy_size: buddy_size.clamp(32, 128),
         limit_throw_height,
+        land_on_windows,
         shadow_enabled,
         shadow_opacity: shadow_opacity.min(100),
     };
@@ -105,6 +108,7 @@ pub fn set_native_overlay_settings(
     gravity: f32,
     buddy_size: i32,
     limit_throw_height: bool,
+    land_on_windows: bool,
     shadow_enabled: bool,
     shadow_opacity: u8,
 ) -> Result<(), String> {
@@ -113,6 +117,7 @@ pub fn set_native_overlay_settings(
         gravity: gravity.clamp(150.0, 1200.0),
         buddy_size: buddy_size.clamp(32, 128),
         limit_throw_height,
+        land_on_windows,
         shadow_enabled,
         shadow_opacity: shadow_opacity.min(100),
     };
@@ -157,13 +162,14 @@ mod runtime {
             UI::WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
                 GetSystemMetrics, LoadCursorW, PeekMessageW, RegisterClassW, SetTimer,
-                SetWindowPos, SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow,
+                GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible, SetWindowPos,
+                SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow,
                 CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE,
-                SM_CXSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+                SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_SHOWWINDOW,
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ULW_ALPHA, UPDATE_LAYERED_WINDOW_FLAGS,
                 WINDOW_EX_STYLE, WINDOW_STYLE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     };
@@ -233,6 +239,10 @@ mod runtime {
         last_interaction: Instant,
         sleeping: Option<Instant>,
         floor: f32,
+        taskbar_floor: f32,
+        platform_hwnd: isize,
+        platform_left: f32,
+        platform_right: f32,
         screen_top: f32,
         size_px: i32,
         settings: OverlaySettings,
@@ -240,6 +250,58 @@ mod runtime {
         bitmap: isize,
         old_bitmap: isize,
         dib: usize,
+    }
+
+    unsafe fn foreground_window_platform(s: &State, x: f32) -> Option<(isize, f32, f32, f32)> {
+        let target = GetForegroundWindow();
+        let own = HWND(s.hwnd as *mut c_void);
+        if target.0.is_null()
+            || target == own
+            || !IsWindowVisible(target).as_bool()
+            || IsIconic(target).as_bool()
+        {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(target, &mut rect).ok()?;
+        let overlaps_x = x + s.size_px as f32 > rect.left as f32 && x < rect.right as f32;
+        let floor = rect.top as f32 - s.size_px as f32;
+        if overlaps_x && floor >= s.screen_top && floor < s.taskbar_floor {
+            Some((
+                target.0 as isize,
+                rect.left as f32,
+                (rect.right - s.size_px).max(rect.left) as f32,
+                floor,
+            ))
+        } else {
+            None
+        }
+    }
+
+    unsafe fn covered_by_other_maximized_window(s: &State, platform: HWND) -> bool {
+        let active = GetForegroundWindow();
+        let own = HWND(s.hwnd as *mut c_void);
+        if active.0.is_null()
+            || active == own
+            || active == platform
+            || !IsWindowVisible(active).as_bool()
+            || IsIconic(active).as_bool()
+        {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(active, &mut rect).is_err() {
+            return false;
+        }
+        let covers_buddy = s.x + s.size_px as f32 > rect.left as f32
+            && s.x < rect.right as f32
+            && s.y + s.size_px as f32 > rect.top as f32
+            && s.y < rect.bottom as f32;
+        let is_maximized = rect.left <= 1
+            && rect.top <= 1
+            && rect.right >= GetSystemMetrics(SM_CXSCREEN) - 2
+            && rect.bottom >= GetSystemMetrics(SM_CYSCREEN) - 100;
+        covers_buddy && is_maximized
     }
     thread_local! {
         static CURRENT_STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -536,6 +598,8 @@ mod runtime {
                             .clamp(0.008, 0.08);
                         s.vx = s.vx * 0.35 + dx as f32 / dt * 0.65;
                         s.vy = s.vy * 0.35 + dy as f32 / dt * 0.65;
+                        s.floor = s.taskbar_floor;
+                        s.platform_hwnd = 0;
                         s.x += dx as f32;
                         s.y += dy as f32;
                         if dx != 0 {
@@ -566,10 +630,26 @@ mod runtime {
                     s.pressed = false;
                     if s.dragged {
                         s.repeats = 1;
+                        s.floor = s.taskbar_floor;
+                        s.platform_hwnd = 0;
                         choose(s, "interact.throw", Mode::Throw);
                         s.vy = (s.vy.min(0.) - THROW_LIFT).max(-900.);
+                        if s.settings.land_on_windows {
+                            if let Some((_, _, _, window_floor)) =
+                                foreground_window_platform(s, s.x)
+                            {
+                                let height = (s.y - window_floor).max(0.0);
+                                if height > 0.0 {
+                                    let required_speed =
+                                        (2.0 * s.settings.gravity * height).sqrt() * 1.12;
+                                    s.vy = s.vy.min(-required_speed);
+                                }
+                            }
+                        }
                     } else if Instant::now().duration_since(s.started) >= Duration::from_millis(250)
                     {
+                        s.floor = s.taskbar_floor;
+                        s.platform_hwnd = 0;
                         s.vx = 0.;
                         s.vy = 0.;
                         choose(s, "interact.fall", Mode::Fall);
@@ -636,7 +716,12 @@ mod runtime {
             let available = (screen_width - width).max(0);
             let x = (available as u64 * (15 + position_hash as u64 % 71) / 100) as i32;
             let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0),
+                WINDOW_EX_STYLE(
+                    WS_EX_LAYERED.0
+                        | WS_EX_TOOLWINDOW.0
+                        | WS_EX_TOPMOST.0
+                        | WS_EX_NOACTIVATE.0,
+                ),
                 w!("PixBobDeskBuddyNative"),
                 w!("PixBob Buddy"),
                 WINDOW_STYLE(WS_POPUP.0),
@@ -685,6 +770,10 @@ mod runtime {
                 last_interaction: now,
                 sleeping: None,
                 floor,
+                taskbar_floor: floor,
+                platform_hwnd: 0,
+                platform_left: 0.,
+                platform_right: 0.,
                 screen_top: work.top as f32,
                 size_px: width,
                 settings,
@@ -726,7 +815,10 @@ mod runtime {
                                 Some((&mut work as *mut RECT).cast()),
                                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
                             );
-                            let was_on_floor = (s.y - s.floor).abs() <= 1.0;
+                            let was_on_taskbar = (s.y - s.taskbar_floor).abs() <= 1.0;
+                            let was_on_window = s.platform_hwnd != 0
+                                && (s.y - s.floor).abs() <= 1.0
+                                && !matches!(s.mode, Mode::Throw | Mode::Fall);
                             s.settings = settings;
                             let new_size = s.settings.buddy_size.clamp(32, 128);
                             if new_size != s.size_px {
@@ -760,11 +852,39 @@ mod runtime {
                                     s.size_px = new_size;
                                 }
                             }
-                            s.floor = (work.bottom - s.size_px - s.settings.taskbar_gap).max(work.top)
-                                as f32;
+                            s.taskbar_floor = (work.bottom - s.size_px - s.settings.taskbar_gap)
+                                .max(work.top) as f32;
                             s.screen_top = work.top as f32;
-                            if was_on_floor {
+                            if was_on_taskbar {
+                                s.floor = s.taskbar_floor;
                                 s.y = s.floor;
+                                s.platform_hwnd = 0;
+                            } else if was_on_window {
+                                let platform = HWND(s.platform_hwnd as *mut c_void);
+                                let mut rect = RECT::default();
+                                if s.settings.land_on_windows
+                                    && IsWindowVisible(platform).as_bool()
+                                    && !IsIconic(platform).as_bool()
+                                    && GetWindowRect(platform, &mut rect).is_ok()
+                                {
+                                    s.floor = (rect.top - s.size_px) as f32;
+                                    s.y = s.floor;
+                                    s.platform_left = rect.left as f32;
+                                    s.platform_right = (rect.right - s.size_px).max(rect.left) as f32;
+                                } else {
+                                    s.platform_hwnd = 0;
+                                    s.floor = s.taskbar_floor;
+                                    s.vx = 0.;
+                                    s.vy = 0.;
+                                    s.sleeping = None;
+                                    s.last_interaction = Instant::now();
+                                    choose(s, "interact.fall", Mode::Fall);
+                                }
+                            } else {
+                                if !s.settings.land_on_windows {
+                                    s.platform_hwnd = 0;
+                                }
+                                s.floor = s.taskbar_floor;
                             }
                             let max_x = (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32;
                             s.x = s.x.clamp(0.0, max_x);
@@ -796,6 +916,48 @@ mod runtime {
                         .as_secs_f32()
                         .clamp(0.001, 0.05);
                     s.last_tick = now;
+                    if s.platform_hwnd != 0 {
+                        let platform = HWND(s.platform_hwnd as *mut c_void);
+                        let supported = (s.y - s.floor).abs() <= 1.0
+                            && !matches!(s.mode, Mode::Throw | Mode::Fall);
+                        let mut rect = RECT::default();
+                        if !s.settings.land_on_windows
+                            || !IsWindowVisible(platform).as_bool()
+                            || IsIconic(platform).as_bool()
+                            || covered_by_other_maximized_window(s, platform)
+                            || GetWindowRect(platform, &mut rect).is_err()
+                        {
+                            s.platform_hwnd = 0;
+                            s.floor = s.taskbar_floor;
+                            if supported {
+                                s.sleeping = None;
+                                s.vx = 0.;
+                                s.vy = 0.;
+                                s.last_interaction = now;
+                                choose(s, "interact.fall", Mode::Fall);
+                            }
+                        } else {
+                            let window_floor = (rect.top - s.size_px) as f32;
+                            if window_floor < s.screen_top || window_floor >= s.taskbar_floor {
+                                s.platform_hwnd = 0;
+                                s.floor = s.taskbar_floor;
+                                if supported {
+                                    s.sleeping = None;
+                                    s.vx = 0.;
+                                    s.vy = 0.;
+                                    s.last_interaction = now;
+                                    choose(s, "interact.fall", Mode::Fall);
+                                }
+                            } else {
+                                s.platform_left = rect.left as f32;
+                                s.platform_right = (rect.right - s.size_px).max(rect.left) as f32;
+                                if supported {
+                                    s.floor = window_floor;
+                                    s.y = s.floor;
+                                }
+                            }
+                        }
+                    }
                     if let Some(t) = s.click_pending {
                         if now.duration_since(t)
                             >= Duration::from_millis(GetDoubleClickTime() as u64)
@@ -845,6 +1007,7 @@ mod runtime {
                         behavior(s, now);
                     }
                     if matches!(s.mode, Mode::Throw | Mode::Fall) {
+                        let previous_bottom = s.y + s.size_px as f32;
                         s.vy += s.settings.gravity * dt;
                         s.y += s.vy * dt;
                         s.x += s.vx * dt;
@@ -860,6 +1023,21 @@ mod runtime {
                         }
                         let max = (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32;
                         s.x = s.x.clamp(0., max);
+                        if s.settings.land_on_windows && s.vy >= 0. {
+                            if let Some((platform, left, right, window_floor)) =
+                                foreground_window_platform(s, s.x)
+                            {
+                                let top = window_floor + s.size_px as f32;
+                                let crossed_top = previous_bottom <= top
+                                    && s.y + s.size_px as f32 >= top;
+                                if crossed_top {
+                                    s.floor = window_floor;
+                                    s.platform_hwnd = platform;
+                                    s.platform_left = left;
+                                    s.platform_right = right;
+                                }
+                            }
+                        }
                         if s.y < s.floor && s.vy >= 0. && s.floor - s.y <= 42.0 {
                             let remaining = s.floor - s.y;
                             s.vy = 0.0;
@@ -876,15 +1054,24 @@ mod runtime {
                             s.repeats = 1;
                         }
                     } else if matches!(s.mode, Mode::Walk | Mode::Run | Mode::OptionalMove) {
-                        let max = (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32;
+                        let on_window = s.platform_hwnd != 0
+                            && (s.y - s.floor).abs() <= 1.0;
+                        let min = if on_window { s.platform_left.max(0.0) } else { 0.0 };
+                        let max = if on_window {
+                            s.platform_right.min(
+                                (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32,
+                            )
+                        } else {
+                            (GetSystemMetrics(SM_CXSCREEN) - s.size_px).max(0) as f32
+                        };
                         let speed = if s.mode == Mode::Run { 110.0 } else { 55.0 };
                         s.x += speed * s.dir * dt;
                         if s.x >= max {
                             s.x = max;
                             s.dir = -1.;
                         }
-                        if s.x <= 0. {
-                            s.x = 0.;
+                        if s.x <= min {
+                            s.x = min;
                             s.dir = 1.;
                         }
                         s.facing_right = s.dir > 0.;

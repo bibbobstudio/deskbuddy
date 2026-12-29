@@ -58,6 +58,7 @@ export default function App() {
     const gravity = Number(localStorage.getItem("pixbob-overlay-gravity") ?? 550);
     const buddySize = Number(localStorage.getItem("pixbob-overlay-buddy-size") ?? 64);
     const limitThrowHeight = localStorage.getItem("pixbob-overlay-limit-throw-height") !== "false";
+    const landOnWindows = localStorage.getItem("pixbob-overlay-land-on-windows") === "true";
     const shadowEnabled = localStorage.getItem("pixbob-overlay-shadow") !== "false";
     const shadowOpacity = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
     void invoke("sync_native_buddies", {
@@ -66,6 +67,7 @@ export default function App() {
       gravity: Number.isFinite(gravity) ? Math.max(150, Math.min(1200, gravity)) : 550,
       buddySize: Number.isFinite(buddySize) ? Math.max(32, Math.min(128, buddySize)) : 64,
       limitThrowHeight,
+      landOnWindows,
       shadowEnabled,
       shadowOpacity: Number.isFinite(shadowOpacity) ? Math.max(0, Math.min(100, shadowOpacity)) : 60,
     }).catch(() => undefined);
@@ -96,6 +98,7 @@ export default function App() {
     const gravity = Number(localStorage.getItem("pixbob-overlay-gravity") ?? 550);
     const buddySize = Number(localStorage.getItem("pixbob-overlay-buddy-size") ?? 64);
     const limitThrowHeight = localStorage.getItem("pixbob-overlay-limit-throw-height") !== "false";
+    const landOnWindows = localStorage.getItem("pixbob-overlay-land-on-windows") === "true";
     const shadowEnabled = localStorage.getItem("pixbob-overlay-shadow") !== "false";
     const storedOpacity = Number(localStorage.getItem("pixbob-overlay-shadow-opacity") ?? 60);
     void invoke("set_native_overlay_settings", {
@@ -103,6 +106,7 @@ export default function App() {
       gravity: Number.isFinite(gravity) ? Math.max(150, Math.min(1200, gravity)) : 550,
       buddySize: Number.isFinite(buddySize) ? Math.max(32, Math.min(128, buddySize)) : 64,
       limitThrowHeight,
+      landOnWindows,
       shadowEnabled,
       shadowOpacity: Number.isFinite(storedOpacity) ? Math.max(0, Math.min(100, storedOpacity)) : 60,
     }).catch(() => {
@@ -924,6 +928,9 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const [limitThrowHeight, setLimitThrowHeight] = useState(
     () => localStorage.getItem("pixbob-overlay-limit-throw-height") !== "false",
   );
+  const [landOnWindows, setLandOnWindows] = useState(
+    () => localStorage.getItem("pixbob-overlay-land-on-windows") === "true",
+  );
   const [shadowEnabled, setShadowEnabled] = useState(
     () => localStorage.getItem("pixbob-overlay-shadow") !== "false",
   );
@@ -937,6 +944,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     gravity,
     buddySize,
     limitThrowHeight,
+    landOnWindows,
     shadowEnabled,
     shadowOpacity,
   });
@@ -972,12 +980,13 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
       gravity,
       buddySize,
       limitThrowHeight,
+      landOnWindows,
       shadowEnabled,
       shadowOpacity,
     }).catch(() => {
       // Browser preview does not expose the native Tauri command.
     });
-  }, [gap, gravity, buddySize, limitThrowHeight, shadowEnabled, shadowOpacity]);
+  }, [gap, gravity, buddySize, limitThrowHeight, landOnWindows, shadowEnabled, shadowOpacity]);
   const cancel = async () => {
     try {
       await invoke("set_native_overlay_settings", initialOverlaySettings.current);
@@ -992,6 +1001,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     localStorage.setItem("pixbob-overlay-gravity", String(gravity));
     localStorage.setItem("pixbob-overlay-buddy-size", String(buddySize));
     localStorage.setItem("pixbob-overlay-limit-throw-height", String(limitThrowHeight));
+    localStorage.setItem("pixbob-overlay-land-on-windows", String(landOnWindows));
     localStorage.setItem("pixbob-overlay-shadow", String(shadowEnabled));
     localStorage.setItem("pixbob-overlay-shadow-opacity", String(shadowOpacity));
     if (isTauri()) {
@@ -1009,6 +1019,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
         gravity,
         buddySize,
         limitThrowHeight,
+        landOnWindows,
         shadowEnabled,
         shadowOpacity,
       });
@@ -1150,6 +1161,18 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
               />
               <span className="switch-track" aria-hidden="true" />
               <span className="switch-state">{limitThrowHeight ? "On" : "Off"}</span>
+            </span>
+          </label>
+          <label className="settings-row buddy-shadow-row">
+            <span>Land on active window</span>
+            <span className="switch-control">
+              <input
+                type="checkbox"
+                checked={landOnWindows}
+                onChange={(event) => setLandOnWindows(event.target.checked)}
+              />
+              <span className="switch-track" aria-hidden="true" />
+              <span className="switch-state">{landOnWindows ? "On" : "Off"}</span>
             </span>
           </label>
         </section>
