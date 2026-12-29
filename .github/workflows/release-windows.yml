@@ -74,4 +74,9 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:BUTLER_API_KEY)) {
             throw "Add BUTLER_API_KEY under GitHub repository Settings > Secrets and variables > Actions."
           }
-          butler push "artifacts/windows" "$env:ITCH_TARGET" --userversion "$env:GITHUB_REF_NAME"
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+            $appConfig = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+            $version = $appConfig.version
+          }
+          butler push "artifacts/windows" "$env:ITCH_TARGET" --userversion "$version"
