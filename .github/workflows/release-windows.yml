@@ -1,0 +1,77 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_to_itch:
+        description: Upload this Windows build to itch.io
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Windows installer
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Stage installer
+        shell: pwsh
+        run: |
+          $installerDirectory = "src-tauri/target/release/bundle/nsis"
+          $installer = Get-ChildItem -LiteralPath $installerDirectory -Filter "*.exe" -File | Select-Object -First 1
+          if ($null -eq $installer) {
+            throw "Tauri did not produce an NSIS installer in $installerDirectory"
+          }
+          New-Item -ItemType Directory -Force -Path "artifacts/windows" | Out-Null
+          Copy-Item -LiteralPath $installer.FullName -Destination "artifacts/windows/$($installer.Name)"
+
+      - name: Save installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixbob-deskbuddy-windows
+          path: artifacts/windows/
+          if-no-files-found: error
+
+      - name: Set up Butler
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_to_itch)
+        uses: remarkablegames/setup-butler@v3
+
+      - name: Upload to itch.io
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_to_itch)
+        shell: pwsh
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: pixbob/deskbuddy:windows
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:BUTLER_API_KEY)) {
+            throw "Add BUTLER_API_KEY under GitHub repository Settings > Secrets and variables > Actions."
+          }
+          butler push "artifacts/windows" "$env:ITCH_TARGET" --userversion "$env:GITHUB_REF_NAME"
