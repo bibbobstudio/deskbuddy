@@ -1,4 +1,9 @@
-import { normalizeAnimations, type Buddy, type BehaviorMode } from "./types";
+import {
+  normalizeAnimations,
+  normalizeInteractionTriggers,
+  type Buddy,
+  type BehaviorMode,
+} from "./types";
 
 const KEY = "pixbob-deskbuddy-buddies";
 
@@ -12,12 +17,19 @@ export function loadBuddies(fallback: Buddy[]): Buddy[] {
           .filter(
             (item) => !["pixel-cat", "mochi-bot"].includes((item as Buddy).id),
           )
-          .map((item) => ({
-            ...(item as Buddy),
-            behaviorMode: ((item as Buddy).behaviorMode ??
-              "balanced") as BehaviorMode,
-            animations: normalizeAnimations((item as Buddy).animations),
-          }))
+          .map((item) => {
+            const buddy = item as Buddy;
+            const animations = normalizeAnimations(buddy.animations);
+            return {
+              ...buddy,
+              behaviorMode: (buddy.behaviorMode ?? "balanced") as BehaviorMode,
+              animations,
+              interactionTriggers: normalizeInteractionTriggers(
+                buddy.interactionTriggers,
+                animations,
+              ),
+            };
+          })
       : fallback;
   } catch {
     return fallback;

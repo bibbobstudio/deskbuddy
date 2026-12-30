@@ -4,10 +4,13 @@ import {
   animationActionLabel,
   animationActions,
   emptyAnimations,
+  defaultInteractionTriggers,
+  normalizeInteractionTriggers,
   starterBuddies,
   type AnimationCategory,
   type Buddy,
   type BehaviorMode,
+  type InteractionTriggers,
 } from "./types";
 import { exportBuddy, importBuddy } from "./zipService";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -120,6 +123,7 @@ export default function App() {
     behaviorMode: "balanced",
     isVisibleOnScreen: true,
     animations: emptyAnimations(),
+    interactionTriggers: defaultInteractionTriggers(),
   };
   const save = (buddy: Buddy) => {
     setBuddies((list) =>
@@ -446,7 +450,13 @@ function BuddyModal({
   const [mode, setMode] = useState<BehaviorMode>(
     initial?.behaviorMode ?? "balanced",
   );
-  const [category, setCategory] = useState<AnimationCategory>("standby");
+  const [category, setCategory] = useState<AnimationCategory | "triggers">("standby");
+  const [interactionTriggers, setInteractionTriggers] = useState<InteractionTriggers>(
+    () => normalizeInteractionTriggers(
+      initial?.interactionTriggers,
+      initial?.animations,
+    ),
+  );
   const [editingAction, setEditingAction] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Record<string, Draft>>(() =>
@@ -496,6 +506,7 @@ function BuddyModal({
       behaviorMode: mode,
       isVisibleOnScreen: initial?.isVisibleOnScreen ?? true,
       animations,
+      interactionTriggers,
     });
   };
   return (
@@ -544,7 +555,8 @@ function BuddyModal({
           </label>
         </div>
         <p className="field-label">
-          Animation frames <small>idling is required</small>
+          {category === "triggers" ? "Buddy Triggers" : "Animation frames"}
+          {category !== "triggers" && <small>idling is required</small>}
         </p>
         <div className="animation-tabs">
           {(Object.keys(animationActions) as AnimationCategory[]).map((key) => (
@@ -559,6 +571,13 @@ function BuddyModal({
           ))}
           <button
             type="button"
+            className={category === "triggers" ? "active" : ""}
+            onClick={() => setCategory("triggers")}
+          >
+            Triggers
+          </button>
+          <button
+            type="button"
             className="add-frame-tile"
           >
             <span>＋</span>
@@ -566,17 +585,25 @@ function BuddyModal({
           </button>
         </div>
         <div className="animation-slots">
-          {animationActions[category].map((action) => (
-            <AnimationSlot
-              key={action}
-              action={`${category}.${action}`}
-              animation={draft[`${category}.${action}`] ?? blank()}
-              fps={fps}
-              onFiles={addFiles}
-              onEdit={() => setEditingAction(`${category}.${action}`)}
-              onClear={() => clearAnimation(`${category}.${action}`)}
+          {category === "triggers" ? (
+            <InteractionTriggerEditor
+              draft={draft}
+              triggers={interactionTriggers}
+              onChange={setInteractionTriggers}
             />
-          ))}
+          ) : (
+            animationActions[category].map((action) => (
+              <AnimationSlot
+                key={action}
+                action={`${category}.${action}`}
+                animation={draft[`${category}.${action}`] ?? blank()}
+                fps={fps}
+                onFiles={addFiles}
+                onEdit={() => setEditingAction(`${category}.${action}`)}
+                onClear={() => clearAnimation(`${category}.${action}`)}
+              />
+            ))
+          )}
         </div>
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
@@ -600,6 +627,175 @@ function BuddyModal({
         />
       )}
     </div>
+  );
+}
+
+function InteractionTriggerEditor({
+  draft,
+  triggers,
+  onChange,
+}: {
+  draft: Record<string, Draft>;
+  triggers: InteractionTriggers;
+  onChange: (value: InteractionTriggers) => void;
+}) {
+  const configured = new Set(Object.values(triggers));
+  const animationKeys = (Object.keys(animationActions) as AnimationCategory[])
+    .flatMap((group) =>
+      animationActions[group]
+        .map((action) => `${group}.${action}`)
+        .filter((key) => (draft[key]?.frames.length ?? 0) > 0 || configured.has(key)),
+    );
+  const update = (key: keyof InteractionTriggers, value: string) =>
+    onChange({ ...triggers, [key]: value });
+  const label = (key: string) => {
+    if (key === "none") return "No animation";
+    if (key === "random:standby") return "Random Standby animation";
+    if (key === "random:move") return "Random Move animation";
+    const [group, action] = key.split(".");
+    return `${group[0]?.toUpperCase()}${group.slice(1)} · ${animationActionLabel(action ?? "")}`;
+  };
+  const options = [
+    { value: "random:standby", label: "Random Standby animation", group: "Trigger behavior" },
+    { value: "random:move", label: "Random Move animation", group: "Trigger behavior" },
+    { value: "none", label: "No animation", group: "Trigger behavior" },
+    ...animationKeys.map((key) => ({
+      value: key,
+      label: `${label(key)}${(draft[key]?.frames.length ?? 0) === 0 ? " · no frames" : ""}`,
+      group: "Buddy animations",
+    })),
+  ];
+  const selector = (key: keyof InteractionTriggers, title: string) => (
+    <div className="interaction-trigger-row" key={key}>
+      <span>{title}</span>
+      <TriggerDropdown
+        value={triggers[key]}
+        options={options}
+        onChange={(value) => update(key, value)}
+      />
+    </div>
+  );
+  return (
+    <div className="interaction-trigger-editor">
+      {selector("click", "Click Buddy")}
+      {selector("doubleClick", "Double-click Buddy")}
+      {selector("scroll", "Scroll over Buddy")}
+    </div>
+  );
+}
+
+type TriggerOption = { value: string; label: string; group: string };
+
+function TriggerDropdown({
+  value,
+  options,
+  onChange,
+}: {
+  value: string;
+  options: TriggerOption[];
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const selected = options.find((option) => option.value === value)?.label ?? value;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!buttonRef.current?.contains(target) && !menuRef.current?.contains(target))
+        setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const margin = 12;
+    const desiredHeight = Math.min(340, window.innerHeight - margin * 2);
+    const below = window.innerHeight - rect.bottom - margin;
+    const above = rect.top - margin;
+    const showBelow = below >= Math.min(180, desiredHeight);
+    const maxHeight = Math.max(120, Math.min(desiredHeight, showBelow ? below : above));
+    const top = showBelow ? rect.bottom + 4 : Math.max(margin, rect.top - maxHeight - 4);
+    setPosition({
+      left: Math.min(rect.left, window.innerWidth - rect.width - margin),
+      top,
+      width: rect.width,
+      maxHeight,
+    });
+    setOpen(true);
+  };
+
+  let previousGroup = "";
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`trigger-dropdown-button${open ? " open" : ""}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        <span>{selected}</span>
+        <span className="trigger-dropdown-caret" aria-hidden="true" />
+      </button>
+      {open && position && (
+        <div
+          ref={menuRef}
+          className="trigger-dropdown-menu"
+          role="listbox"
+          style={position}
+        >
+          {options.map((option) => {
+            const showGroup = option.group !== previousGroup;
+            previousGroup = option.group;
+            return (
+              <div key={option.value}>
+                {showGroup && <div className="trigger-dropdown-group">{option.group}</div>}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={option.value === value}
+                  className={`trigger-dropdown-option${option.value === value ? " selected" : ""}`}
+                  onClick={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                    buttonRef.current?.focus();
+                  }}
+                >
+                  {option.label}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
   );
 }
 

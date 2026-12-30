@@ -1,9 +1,11 @@
 import JSZip from "jszip";
 import {
   normalizeAnimations,
+  normalizeInteractionTriggers,
   type Buddy,
   type AnimationCategories,
   type BehaviorMode,
+  type InteractionTriggers,
 } from "./types";
 
 type BuddyArchive = {
@@ -11,6 +13,7 @@ type BuddyArchive = {
   name: string;
   fps: number;
   behaviorMode?: BehaviorMode;
+  interactionTriggers?: InteractionTriggers;
   animations: AnimationCategories | Record<string, { frames: string[] }>;
 };
 
@@ -33,6 +36,8 @@ export async function exportBuddy(buddy: Buddy): Promise<Blob> {
     id: buddy.id,
     name: buddy.name,
     fps: buddy.fps,
+    behaviorMode: buddy.behaviorMode,
+    interactionTriggers: buddy.interactionTriggers,
     animations: {},
   };
   archive.animations = { standby: {}, move: {}, interact: {} };
@@ -119,6 +124,10 @@ export async function importBuddy(file: File): Promise<Buddy> {
     name: archive.name,
     fps: Math.min(60, Math.max(1, archive.fps)),
     behaviorMode: archive.behaviorMode ?? "balanced",
+    interactionTriggers: normalizeInteractionTriggers(
+      archive.interactionTriggers,
+      animations,
+    ),
     isVisibleOnScreen: true,
     animations,
   };

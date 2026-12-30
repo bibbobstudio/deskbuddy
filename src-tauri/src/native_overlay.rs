@@ -200,8 +200,7 @@ mod runtime {
         Throw,
         Fall,
         Landing,
-        Click,
-        DoubleClick,
+        Triggered,
     }
     #[derive(Clone, Copy)]
     enum Behavior {
@@ -212,6 +211,9 @@ mod runtime {
     struct State {
         hwnd: isize,
         frames: HashMap<String, Vec<Frame>>,
+        click_trigger: String,
+        double_click_trigger: String,
+        scroll_trigger: String,
         mode: Mode,
         action: String,
         frame: usize,
@@ -356,7 +358,7 @@ mod runtime {
         })
     }
 
-    fn parse(buddy: &Value) -> (HashMap<String, Vec<Frame>>, f32, Behavior) {
+    fn parse(buddy: &Value) -> (HashMap<String, Vec<Frame>>, f32, Behavior, [String; 3]) {
         let fps = buddy
             .get("fps")
             .and_then(Value::as_f64)
@@ -395,7 +397,79 @@ mod runtime {
                 }
             }
         }
-        (result, fps, behavior)
+        let triggers = buddy.get("interactionTriggers");
+        let trigger = |key: &str, fallback: &str| {
+            triggers
+                .and_then(|value| value.get(key))
+                .and_then(Value::as_str)
+                .unwrap_or(fallback)
+                .to_owned()
+        };
+        (
+            result,
+            fps,
+            behavior,
+            [
+                trigger("click", "random:standby"),
+                trigger("doubleClick", "interact.dizzy"),
+                trigger("scroll", "standby.sleep"),
+            ],
+        )
+    }
+
+    fn trigger(s: &mut State, target: &str, now: Instant) {
+        let random_standby = target == "random:standby"
+            || (target == "interact.dizzy" && !s.frames.contains_key(target));
+        let action = if random_standby || target == "random:move" {
+            let prefix = if random_standby { "standby." } else { "move." };
+            let choices: Vec<String> = s
+                .frames
+                .keys()
+                .filter(|key| key.starts_with(prefix) && !key.ends_with(".sleep"))
+                .cloned()
+                .collect();
+            s.rng ^= s.rng << 13;
+            s.rng ^= s.rng >> 7;
+            s.rng ^= s.rng << 17;
+            choices.get(s.rng as usize % choices.len().max(1)).cloned()
+        } else if target == "none" {
+            None
+        } else {
+            Some(target.to_owned())
+        };
+
+        s.last_interaction = now;
+        s.next_action = now + Duration::from_millis(4500);
+        if let Some(action) = action {
+            if action == "standby.sleep" && s.frames.contains_key(&action) {
+                s.sleeping = Some(now);
+                choose(s, &action, Mode::Sleep);
+                return;
+            }
+            if s.frames.contains_key(&action) {
+                s.sleeping = None;
+                s.action = action;
+                s.frame = 0;
+                s.elapsed = 0.0;
+                if s.action.starts_with("move.") {
+                    s.mode = if s.action == "move.run" {
+                        Mode::Run
+                    } else if s.action == "move.walk" {
+                        Mode::Walk
+                    } else {
+                        Mode::OptionalMove
+                    };
+                    s.repeats = 0;
+                } else {
+                    s.mode = Mode::Triggered;
+                    s.repeats = 3;
+                }
+                return;
+            }
+        }
+        s.sleeping = None;
+        s.repeats = 0;
+        choose(s, "standby.idling", Mode::Idle);
     }
 
     fn behavior(s: &mut State, now: Instant) {
@@ -577,9 +651,8 @@ mod runtime {
                 WM_LBUTTONDBLCLK => {
                     s.pressed = false;
                     s.click_pending = None;
-                    s.last_interaction = Instant::now();
-                    s.repeats = 3;
-                    choose(s, "interact.double_click", Mode::DoubleClick);
+                    let target = s.double_click_trigger.clone();
+                    trigger(s, &target, Instant::now());
                     LRESULT(0)
                 }
                 WM_MOUSEMOVE if s.pressed => {
@@ -618,10 +691,9 @@ mod runtime {
                         s.wheel_started = now;
                     }
                     s.wheel += ((wp.0 >> 16) as u16 as i16 as i32).abs();
-                    if s.wheel >= WHEEL_THRESHOLD && s.frames.contains_key("standby.sleep") {
-                        s.sleeping = Some(now);
-                        s.last_interaction = now;
-                        choose(s, "standby.sleep", Mode::Sleep);
+                    if s.wheel >= WHEEL_THRESHOLD {
+                        let target = s.scroll_trigger.clone();
+                        trigger(s, &target, now);
                         s.wheel = 0;
                     }
                     LRESULT(0)
@@ -667,7 +739,7 @@ mod runtime {
     }
 
     pub fn run(buddy: Value, settings: OverlaySettings, rx: Receiver<RuntimeMessage>) {
-        let (frames, _fps, bmode) = parse(&buddy);
+        let (frames, _fps, bmode, triggers) = parse(&buddy);
         if frames.is_empty() {
             return;
         }
@@ -739,6 +811,9 @@ mod runtime {
             State {
                 hwnd: hwnd.0 as isize,
                 frames,
+                click_trigger: triggers[0].clone(),
+                double_click_trigger: triggers[1].clone(),
+                scroll_trigger: triggers[2].clone(),
                 mode: if greeting_wave { Mode::Greeting } else { Mode::Idle },
                 action: if greeting_wave {
                     "standby.waving".into()
@@ -963,8 +1038,8 @@ mod runtime {
                             >= Duration::from_millis(GetDoubleClickTime() as u64)
                         {
                             s.click_pending = None;
-                            s.repeats = 3;
-                            choose(s, "interact.click", Mode::Click);
+                            let target = s.click_trigger.clone();
+                            trigger(s, &target, now);
                         }
                     }
                     if s.mode == Mode::Sleep && s.sleeping.is_some_and(|t| {
@@ -998,8 +1073,7 @@ mod runtime {
                                 | Mode::Throw
                                 | Mode::Fall
                                 | Mode::Landing
-                                | Mode::Click
-                                | Mode::DoubleClick
+                                | Mode::Triggered
                                 | Mode::Sleep
                         )
                         && now >= s.next_action
@@ -1086,7 +1160,9 @@ mod runtime {
                             s.elapsed = 0.;
                             if matches!(
                                 s.mode,
-                                Mode::Greeting | Mode::Click | Mode::DoubleClick | Mode::Landing
+                                Mode::Greeting
+                                    | Mode::Triggered
+                                    | Mode::Landing
                             )
                                 && s.frame + 1 >= list.len()
                             {
